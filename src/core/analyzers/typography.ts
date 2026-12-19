@@ -1,0 +1,55 @@
+import type { BoxSpacing, ElementContext } from '@/store/inspector-store';
+import { formatColor } from '@/utils/formatters';
+import { diagnoseLayout } from '@/core/analyzers/layout-doctor';
+import { generateSmartSelector, getDomBreadcrumb } from '@/core/analyzers/selector';
+import { auditA11y } from '@/core/analyzers/a11y';
+import { extractLayoutStyles } from '@/core/analyzers/styles-inspector';
+import { inspectAsset } from '@/core/analyzers/asset-inspector';
+import { resolveCssTokens } from '@/core/analyzers/token-resolver';
+
+function parseBoxSpacing(
+  style: CSSStyleDeclaration,
+  prefix: 'margin' | 'padding'
+): BoxSpacing {
+  return {
+    top: parseFloat(style[`${prefix}Top`]) || 0,
+    right: parseFloat(style[`${prefix}Right`]) || 0,
+    bottom: parseFloat(style[`${prefix}Bottom`]) || 0,
+    left: parseFloat(style[`${prefix}Left`]) || 0,
+  };
+}
+
+/**
+ * Extracts core DOM, box-model, and typography context from an element.
+ */
+export function analyzeElement(el: Element): ElementContext {
+  const style = window.getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+
+  const rawFont = style.fontFamily.split(',')[0]?.replace(/['"]/g, '').trim() || 'system-ui';
+
+  const colorHex = formatColor(style.color);
+
+  return {
+    tag: el.tagName.toLowerCase(),
+    id: el.id || null,
+    classes: Array.from(el.classList),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+    fontFamily: rawFont,
+    fontSize: style.fontSize,
+    fontWeight: style.fontWeight,
+    lineHeight: style.lineHeight,
+    color: colorHex,
+    backgroundColor: formatColor(style.backgroundColor),
+    margin: parseBoxSpacing(style, 'margin'),
+    padding: parseBoxSpacing(style, 'padding'),
+    selector: generateSmartSelector(el),
+    breadcrumb: getDomBreadcrumb(el),
+    layoutWarnings: diagnoseLayout(el),
+    a11y: auditA11y(el),
+    layoutStyles: extractLayoutStyles(el),
+    assetInfo: inspectAsset(el),
+    cssTokens: resolveCssTokens(colorHex, style.fontSize),
+  };
+}

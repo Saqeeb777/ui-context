@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "UI Context Inspector",
+  "version": "0.1.0",
+  "description": "Inspect DOM, typography, component hierarchy, and source files with one-click AI context export.",
+  "permissions": ["activeTab", "storage"],
+  "action": {
+    "default_title": "Toggle UI Context Inspector (Alt+I)"
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content/index.tsx"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content/page-bridge.ts"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "commands": {
+    "toggle-inspector": {
+      "suggested_key": {
+        "default": "Alt+I",
+        "mac": "Alt+I"
+      },
+      "description": "Toggle UI Context Inspector"
+    }
+  }
+}
