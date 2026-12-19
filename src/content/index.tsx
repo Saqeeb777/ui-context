@@ -5,6 +5,8 @@ import { useInspectorStore } from '@/store/inspector-store';
 import { useElementPicker } from '@/ui/hooks/useElementPicker';
 import { HighlighterOverlay } from '@/ui/panels/HighlighterOverlay';
 import { InspectorHUD } from '@/ui/panels/InspectorHUD';
+import { AnnotationPopover } from '@/ui/components/AnnotationPopover';
+import { SnapOverlay } from '@/ui/components/SnapOverlay';
 import { EXTENSION_ROOT_ID } from '@/utils/dom';
 
 function App() {
@@ -17,6 +19,7 @@ function App() {
           useInspectorStore.getState().setIdeProtocol(res.ideProtocol);
         }
       });
+      void useInspectorStore.getState().loadAnnotationsForPage();
     } catch {
       // Ignore outside extension context
     }
@@ -33,6 +36,8 @@ function App() {
     <>
       <HighlighterOverlay />
       <InspectorHUD />
+      <AnnotationPopover />
+      <SnapOverlay />
     </>
   );
 }

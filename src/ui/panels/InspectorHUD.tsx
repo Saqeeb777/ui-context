@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Camera, Download, ExternalLink, Grid3x3, GripHorizontal, Lock, Pin, Pipette, RotateCcw, Sliders, Unlock, X } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, GripHorizontal, Lock, MessageSquarePlus, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
 import { useInspectorStore, type IdeProtocol } from '@/store/inspector-store';
 import { clampToViewport } from '@/utils/dom';
-import { formatPxWithRem } from '@/utils/formatters';
+import { formatAnnotationsPrompt, formatPxWithRem, isMeaningfulComponentName, type PromptFormat } from '@/utils/formatters';
 import { CopyButton } from '@/ui/components/CopyButton';
 import { BoxModelDiagram } from '@/ui/components/BoxModelDiagram';
 import { runPageAudit, type PageAuditResult } from '@/core/analyzers/page-audit';
 import { toTailwindClasses } from '@/core/exporters/tailwind-mapper';
 import { diffElementStyles } from '@/core/analyzers/style-diff';
-import { captureElementScreenshot } from '@/utils/screenshot';
 
-type HudTab = 'inspect' | 'layout' | 'audit';
+type HudTab = 'inspect' | 'layout' | 'audit' | 'review';
 
 function getBreakpoint(width: number): string {
   if (width >= 1536) return '2xl';
@@ -26,22 +25,26 @@ const HUD_HEIGHT = 440;
 
 export function InspectorHUD() {
   const isActive = useInspectorStore((s) => s.isActive);
+  const isSnappingMode = useInspectorStore((s) => s.isSnappingMode);
   const isLocked = useInspectorStore((s) => s.isLocked);
   const context = useInspectorStore((s) => s.context);
-  const hoveredRect = useInspectorStore((s) => s.hoveredRect);
   const selectedElement = useInspectorStore((s) => s.selectedElement);
   const pinnedContexts = useInspectorStore((s) => s.pinnedContexts);
-  const showGrid = useInspectorStore((s) => s.showGrid);
-  const showRerenders = useInspectorStore((s) => s.showRerenders);
   const ideProtocol = useInspectorStore((s) => s.ideProtocol);
   const hudPosition = useInspectorStore((s) => s.hudPosition);
   const setHudPosition = useInspectorStore((s) => s.setHudPosition);
   const setActive = useInspectorStore((s) => s.setActive);
   const setLocked = useInspectorStore((s) => s.setLocked);
-  const toggleGrid = useInspectorStore((s) => s.toggleGrid);
-  const toggleRerenders = useInspectorStore((s) => s.toggleRerenders);
+  const mode = useInspectorStore((s) => s.mode);
+  const setMode = useInspectorStore((s) => s.setMode);
+  const annotations = useInspectorStore((s) => s.annotations);
+  const activeAnnotationId = useInspectorStore((s) => s.activeAnnotationId);
+  const setActiveAnnotationId = useInspectorStore((s) => s.setActiveAnnotationId);
+  const updateAnnotation = useInspectorStore((s) => s.updateAnnotation);
+  const removeAnnotation = useInspectorStore((s) => s.removeAnnotation);
+  const clearAnnotations = useInspectorStore((s) => s.clearAnnotations);
+  const [promptFormat, setPromptFormat] = useState<PromptFormat>('agent');
   const setIdeProtocol = useInspectorStore((s) => s.setIdeProtocol);
-  const pinCurrent = useInspectorStore((s) => s.pinCurrent);
   const clearPinned = useInspectorStore((s) => s.clearPinned);
 
   const dragOffset = useRef<{ x: number; y: number } | null>(null);
@@ -81,7 +84,7 @@ export function InspectorHUD() {
     setTweaks({});
   }, [selectedElement]);
 
-  if (!isActive) return null;
+  if (!isActive || isSnappingMode) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.target instanceof Element && e.target.closest('button, a, input')) {
@@ -112,7 +115,7 @@ export function InspectorHUD() {
   const exportMarkdown = context
     ? [
         `### UI Context: \`<${context.tag}>\``,
-        context.componentName
+        isMeaningfulComponentName(context.componentName, context.filePath)
           ? `- **Component:** \`${context.componentName}\` (${context.framework ?? 'dom'})`
           : null,
         context.filePath
@@ -149,7 +152,7 @@ export function InspectorHUD() {
       >
         <div className="flex items-center gap-2 font-medium text-zinc-200">
           <GripHorizontal className="h-4 w-4 text-zinc-500" />
-          <span>UI Context</span>
+          <span></span>
           <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {getBreakpoint(viewportWidth)} · {viewportWidth}px
           </span>
@@ -170,55 +173,17 @@ export function InspectorHUD() {
           >
             <Pipette className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={toggleRerenders}
-            title="Toggle Re-render Highlighter"
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              showRerenders ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={toggleGrid}
-            title="Toggle 8px Baseline Grid"
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              showGrid ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Grid3x3 className="h-3.5 w-3.5" />
-          </button>
           {context && (
-            <>
-              <button
-                type="button"
-                onClick={() => hoveredRect && void captureElementScreenshot(hoveredRect, context.tag)}
-                title="Capture Element Screenshot"
-                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                <Camera className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTweaker((v) => !v)}
-                title="Live Style Tweaker"
-                className={`rounded p-1 hover:bg-zinc-800 ${
-                  showTweaker ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Sliders className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={pinCurrent}
-                title="Pin element to compare"
-                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                <Pin className="h-3.5 w-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setShowTweaker((v) => !v)}
+              title="Live Style Tweaker"
+              className={`rounded p-1 hover:bg-zinc-800 ${
+                showTweaker ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+            </button>
           )}
           <button
             type="button"
@@ -241,33 +206,168 @@ export function InspectorHUD() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1 border-b border-white/10 bg-white/[0.02] p-1 text-[11px] font-medium">
-        {(
-          [
-            ['inspect', 'Inspect'],
-            ['layout', 'Box & Layout'],
-            ['audit', 'Page Audit'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setActiveTab(id)}
-            className={`rounded-lg py-1.5 transition-all ${
-              activeTab === id
-                ? 'bg-indigo-500/20 text-indigo-300 shadow-sm ring-1 ring-indigo-400/30'
-                : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Tabs + Annotate Mode Toggle */}
+      <div className="flex items-center gap-1 border-b border-white/10 bg-white/[0.02] p-1 text-[11px] font-medium">
+        <div className="grid flex-1 grid-cols-4 gap-1">
+          {(
+            [
+              ['inspect', 'Inspect'],
+              ['layout', 'Layout'],
+              ['audit', 'Audit'],
+              ['review', `Review${annotations.length > 0 ? ` (${annotations.length})` : ''}`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`rounded-lg py-1.5 transition-all ${
+                activeTab === id
+                  ? 'bg-indigo-500/20 text-indigo-300 shadow-sm ring-1 ring-indigo-400/30'
+                  : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMode(mode === 'annotate' ? 'inspect' : 'annotate')}
+          title={mode === 'annotate' ? 'Switch to Inspect mode' : 'Switch to Annotate mode (or Shift+Click)'}
+          className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition-all ${
+            mode === 'annotate'
+              ? 'bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/40'
+              : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+          }`}
+        >
+          <MessageSquarePlus className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Body */}
       <div className="max-h-[calc(100vh-120px)] space-y-2.5 overflow-y-auto p-3.5">
-        {activeTab === 'audit' ? (
+        {activeTab === 'review' ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-lg bg-white/5 p-0.5 text-[10px]">
+                {(['agent', 'concise', 'json'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setPromptFormat(fmt)}
+                    className={`rounded-md px-2 py-1 capitalize transition ${
+                      promptFormat === fmt
+                        ? 'bg-indigo-500/30 text-indigo-200'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {annotations.length > 0 && (
+                  <>
+                    <CopyButton
+                      label="Copy Prompt"
+                      text={formatAnnotationsPrompt(annotations, { format: promptFormat })}
+                    />
+                    <button
+                      type="button"
+                      onClick={clearAnnotations}
+                      className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
+                      title="Clear all annotations"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {annotations.length > 0 && (
+              <pre className="max-h-28 overflow-auto rounded-xl border border-white/10 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-zinc-300">
+                {formatAnnotationsPrompt(annotations, { format: promptFormat })}
+              </pre>
+            )}
+
+            {annotations.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-5 text-center text-xs text-zinc-400">
+                Click the <MessageSquarePlus className="mx-0.5 inline h-3.5 w-3.5 text-rose-300" /> button (or{' '}
+                <kbd className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px] text-zinc-200">
+                  Shift+Click
+                </kbd>{' '}
+                any element) to add numbered review notes.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {annotations.map((ann) => {
+                  const isSelected = activeAnnotationId === ann.id;
+                  const label = isMeaningfulComponentName(ann.context.componentName, ann.context.filePath)
+                    ? `<${ann.context.componentName} />`
+                    : `${ann.context.tag}${ann.context.id ? `#${ann.context.id}` : ''}${ann.context.textSnippet ? ` "${ann.context.textSnippet.slice(0, 28)}…"` : ''}`;
+                  return (
+                    <div
+                      key={ann.id}
+                      onClick={() => {
+                        setActiveAnnotationId(ann.id);
+                        const el = ann.elementRef?.deref() ?? (ann.fallbackSelector ? document.querySelector(ann.fallbackSelector) : null);
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className={`cursor-pointer rounded-xl border p-2.5 transition ${
+                        isSelected
+                          ? 'border-indigo-400/50 bg-indigo-500/10'
+                          : 'border-white/10 bg-white/[0.03] hover:border-white/20'
+                      }`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/30 text-[10px] font-bold text-indigo-200">
+                            {ann.index}
+                          </span>
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-zinc-300">
+                            {ann.intent}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-zinc-300">
+                            {label}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeAnnotation(ann.id);
+                          }}
+                          className="rounded p-1 text-zinc-500 hover:bg-white/10 hover:text-rose-300"
+                          title="Delete note"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <textarea
+                        value={ann.comment}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateAnnotation(ann.id, { comment: e.target.value })}
+                        rows={2}
+                        className="w-full resize-none rounded-lg border border-white/10 bg-black/30 p-1.5 text-[11px] text-zinc-100 focus:border-indigo-400 focus:outline-none"
+                      />
+                      {ann.screenshotDataUrl && (
+                        <div className="mt-1.5 overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                          <img
+                            src={ann.screenshotDataUrl}
+                            alt={`Annotation #${ann.index} snap`}
+                            className="max-h-28 w-full object-contain"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'audit' ? (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] text-zinc-400">

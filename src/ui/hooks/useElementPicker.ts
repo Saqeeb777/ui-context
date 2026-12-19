@@ -62,6 +62,20 @@ export function useElementPicker(): void {
       rafId.current = requestAnimationFrame(() => {
         const rect = target.getBoundingClientRect();
         const context = analyzeElement(target);
+        const rawText = target.textContent?.trim().replace(/\s+/g, ' ');
+        if (rawText) {
+          context.textSnippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
+        }
+        const sectionEl = target.closest('section, article, main, header, footer');
+        const heading = sectionEl?.querySelector('h1, h2, h3, h4');
+        const headingText = heading?.textContent?.trim().replace(/\s+/g, ' ');
+        if (headingText) {
+          context.section = headingText.length > 80 ? `${headingText.slice(0, 80)}…` : headingText;
+        }
+        const prevText = target.previousElementSibling?.textContent?.trim().replace(/\s+/g, ' ');
+        if (prevText) {
+          context.nearbyText = prevText.length > 60 ? `${prevText.slice(0, 60)}…` : prevText;
+        }
         setHovered(rect, context, target);
 
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -77,6 +91,20 @@ export function useElementPicker(): void {
       if (isExtensionElement(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
+
+      const state = useInspectorStore.getState();
+      if (state.mode === 'annotate' || e.shiftKey) {
+        const target = e.target as Element;
+        const rect = target.getBoundingClientRect();
+        const context = state.context ?? analyzeElement(target);
+        state.setPendingAnnotation({
+          element: target,
+          rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+          context,
+        });
+        return;
+      }
+
       setLocked(!isLocked);
     };
 

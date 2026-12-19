@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
-import { useInspectorStore } from '@/store/inspector-store';
+import { useInspectorStore, type AnnotationIntent } from '@/store/inspector-store';
 import { measureDistancesToParent, type DistanceGuide } from '@/core/analyzers/distance-measure';
 import { isExtensionElement } from '@/utils/dom';
+
+const INTENT_PIN_COLORS: Record<AnnotationIntent, string> = {
+  fix: 'bg-red-500 border-red-300',
+  layout: 'bg-blue-500 border-blue-300',
+  style: 'bg-purple-500 border-purple-300',
+  a11y: 'bg-amber-500 border-amber-300',
+  copy: 'bg-emerald-500 border-emerald-300',
+  remove: 'bg-zinc-600 border-zinc-300',
+};
 
 /**
  * Renders a zero-jank, pointer-events-none box-model overlay (margin, padding, element).
@@ -14,8 +23,28 @@ export function HighlighterOverlay() {
   const rect = useInspectorStore((s) => s.hoveredRect);
   const selectedElement = useInspectorStore((s) => s.selectedElement);
   const context = useInspectorStore((s) => s.context);
+  const annotations = useInspectorStore((s) => s.annotations);
+  const activeAnnotationId = useInspectorStore((s) => s.activeAnnotationId);
+  const setActiveAnnotationId = useInspectorStore((s) => s.setActiveAnnotationId);
   const [guides, setGuides] = useState<DistanceGuide[]>([]);
   const [flashes, setFlashes] = useState<{ id: number; rect: DOMRect }[]>([]);
+  const [, setScrollTick] = useState(0);
+
+  useEffect(() => {
+    if (!isActive || annotations.length === 0) return;
+    let raf = 0;
+    const onViewportChange = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setScrollTick((t) => t + 1));
+    };
+    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onViewportChange, true);
+      window.removeEventListener('resize', onViewportChange);
+    };
+  }, [isActive, annotations.length]);
 
   useEffect(() => {
     if (!isActive || !showRerenders) {
@@ -142,6 +171,61 @@ export function HighlighterOverlay() {
           </span>
         </div>
       ))}
+
+      {/* Numbered Annotation Markers */}
+      {isActive &&
+        annotations.map((ann) => {
+          const el = ann.elementRef?.deref() ?? (ann.fallbackSelector ? document.querySelector(ann.fallbackSelector) : null);
+          if (!el) return null;
+          const liveRect = el.getBoundingClientRect();
+          if (liveRect.width === 0 && liveRect.height === 0) return null;
+          const isSelected = activeAnnotationId === ann.id;
+          return (
+            <button
+              key={ann.id}
+              type="button"
+              data-ui-context-hud="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveAnnotationId(isSelected ? null : ann.id);
+              }}
+              title={`#${ann.index} [${ann.intent.toUpperCase()}]: ${ann.comment}`}
+              className={`pointer-events-auto absolute z-[2147483646] flex h-6 w-6 items-center justify-center rounded-full border-2 text-[11px] font-bold text-white shadow-lg transition-transform hover:scale-110 ${
+                INTENT_PIN_COLORS[ann.intent]
+              } ${isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 scale-110' : ''}`}
+              style={{
+                left: `${Math.max(4, liveRect.left + window.scrollX - 12)}px`,
+                top: `${Math.max(4, liveRect.top + window.scrollY - 12)}px`,
+              }}
+            >
+              {ann.index}
+            </button>
+          );
+        })}
+
+      {/* Hover Element Label Pill */}
+      {isActive && rect && context && (
+        <div
+          className="pointer-events-none fixed z-[2147483646] flex max-w-[420px] items-center gap-2 rounded-xl border border-white/15 bg-zinc-950/90 px-3 py-1.5 text-zinc-100 shadow-[0_8px_30px_rgb(0,0,0,0.45)] ring-1 ring-white/5 backdrop-blur-xl transition-all duration-150 ease-out"
+          style={{
+            left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 428))}px`,
+            top: `${rect.top > 40 ? rect.top - 36 : rect.bottom + 8}px`,
+          }}
+        >
+          <span className="shrink-0 rounded-md bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-300 ring-1 ring-indigo-400/25">
+            {context.tag}
+            {context.id ? `#${context.id}` : ''}
+          </span>
+          {context.textSnippet && (
+            <span className="truncate text-[13px] font-medium tracking-tight text-zinc-100">
+              “{context.textSnippet}”
+            </span>
+          )}
+          <span className="shrink-0 rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
+            {Math.round(rect.width)}×{Math.round(rect.height)}
+          </span>
+        </div>
+      )}
     </>
   );
 }
