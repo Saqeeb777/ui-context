@@ -3,6 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "description": "UI Context Inspector & Frontend Developer Extension",
+  "author": "Saqeeb777 <saqeeb777@users.noreply.github.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Saqeeb777/ui-context.git"
+  },
+  "homepage": "https://github.com/Saqeeb777/ui-context#readme",
+  "bugs": {
+    "url": "https://github.com/Saqeeb777/ui-context/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

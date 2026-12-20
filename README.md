@@ -250,3 +250,5 @@ Contributions are welcome. Please read [`docs/CONTRIBUTING.md`](docs/CONTRIBUTIN
 ## License
 
 Released under the [MIT License](LICENSE).
+
+Created and maintained by **Saqeeb777** — see [AUTHORS.md](AUTHORS.md).
