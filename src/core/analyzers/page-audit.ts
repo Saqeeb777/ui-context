@@ -13,7 +13,12 @@ export interface PageAuditResult {
  * Scans the current document for unique fonts, font sizes, colors, SVGs, and DOM weight.
  */
 export function runPageAudit(maxNodes = 1500): PageAuditResult {
-  const all = Array.from(document.body.querySelectorAll('*')).slice(0, maxNodes);
+  const body = document.body;
+  if (!body) {
+    return { totalNodes: 0, fonts: [], fontSizes: [], colors: [], svgs: [], loadedFonts: [] };
+  }
+
+  const all = Array.from(body.querySelectorAll('*')).slice(0, maxNodes);
   const fonts = new Set<string>();
   const fontSizes = new Set<string>();
   const colors = new Set<string>();
@@ -30,7 +35,7 @@ export function runPageAudit(maxNodes = 1500): PageAuditResult {
     if (el.tagName.toLowerCase() === 'svg' && svgs.length < 12) {
       svgs.push({
         id: el.id || `svg-${svgs.length + 1}`,
-        markup: el.outerHTML,
+        markup: el.outerHTML.slice(0, 100_000),
       });
     }
   }
@@ -42,7 +47,7 @@ export function runPageAudit(maxNodes = 1500): PageAuditResult {
     .slice(0, 10);
 
   return {
-    totalNodes: document.body.querySelectorAll('*').length,
+    totalNodes: body.querySelectorAll('*').length,
     fonts: Array.from(fonts).slice(0, 12),
     fontSizes: Array.from(fontSizes).sort((a, b) => parseFloat(a) - parseFloat(b)).slice(0, 16),
     colors: Array.from(colors).slice(0, 18),

@@ -3,6 +3,7 @@ import type { LayoutWarning } from '@/core/analyzers/layout-doctor';
 import type { A11yAudit } from '@/core/analyzers/a11y';
 import type { LayoutStyles } from '@/core/analyzers/styles-inspector';
 import type { AssetInfo } from '@/core/analyzers/asset-inspector';
+import { safeQuerySelector } from '@/utils/dom';
 
 export interface BoxSpacing {
   top: number;
@@ -72,6 +73,7 @@ export interface PendingAnnotation {
   element: Element;
   rect: AnnotationRect;
   context: ElementContext;
+  cursor?: { x: number; y: number };
 }
 
 export interface HudPosition {
@@ -85,9 +87,7 @@ interface InspectorState {
   hoveredRect: DOMRect | null;
   selectedElement: Element | null;
   context: ElementContext | null;
-  pinnedContexts: ElementContext[];
   showGrid: boolean;
-  showRerenders: boolean;
   ideProtocol: IdeProtocol;
   hudPosition: HudPosition;
   mode: InspectorMode;
@@ -95,16 +95,16 @@ interface InspectorState {
   activeAnnotationId: string | null;
   pendingAnnotation: PendingAnnotation | null;
   isSnappingMode: boolean;
+  isColorPickerActive: boolean;
+  toast: { text: string; color?: string } | null;
   pendingSnapDataUrl: string | null;
+  reselectAnnotationId: string | null;
   toggleActive: () => void;
   toggleGrid: () => void;
-  toggleRerenders: () => void;
   setIdeProtocol: (protocol: IdeProtocol) => void;
   setActive: (active: boolean) => void;
   setLocked: (locked: boolean) => void;
   setHovered: (rect: DOMRect | null, context: ElementContext | null, el?: Element | null) => void;
-  pinCurrent: () => void;
-  clearPinned: () => void;
   mergeComponentMetadata: (meta: {
     framework?: 'react' | 'vue' | 'dom';
     componentName?: string;
@@ -117,36 +117,108 @@ interface InspectorState {
   setActiveAnnotationId: (id: string | null) => void;
   setPendingAnnotation: (pending: PendingAnnotation | null) => void;
   setSnappingMode: (snapping: boolean) => void;
+  setColorPickerActive: (active: boolean) => void;
+  showToast: (text: string, color?: string) => void;
   setPendingSnapDataUrl: (url: string | null) => void;
+  setReselectAnnotationId: (id: string | null) => void;
   addAnnotation: (params: {
     element: Element;
     rect: AnnotationRect;
     context: ElementContext;
     intent: AnnotationIntent;
+    priority?: AnnotationPriority;
     comment: string;
     screenshotDataUrl?: string;
   }) => Annotation;
+  rebindAnnotation: (
+    id: string,
+    element: Element,
+    rect: AnnotationRect,
+    context: ElementContext
+  ) => void;
   updateAnnotation: (id: string, updates: Partial<Pick<Annotation, 'comment' | 'intent' | 'rect'>>) => void;
   removeAnnotation: (id: string) => void;
   clearAnnotations: () => void;
   loadAnnotationsForPage: () => Promise<void>;
+  switchPage: () => Promise<void>;
   reset: () => void;
 }
 
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingWrite: (() => void) | null = null;
+let persistFailed = false;
+let annotationsMutated = 0;
+let loadGeneration = 0;
+
 function getStorageKey(): string {
   try {
-    return `annotations:${window.location.origin}${window.location.pathname}`;
+    const { origin, pathname, search, hash } = window.location;
+    return `annotations:${origin}${pathname}${search}${hash}`;
   } catch {
     return 'annotations:default';
   }
 }
 
-function persistAnnotations(annotations: Annotation[]): void {
+function flushPendingWrite(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (pendingWrite) {
+    const write = pendingWrite;
+    pendingWrite = null;
+    write();
+  }
+}
+
+function stripTransient(annotations: Annotation[]): Omit<Annotation, 'elementRef'>[] {
+  return annotations.map(({ elementRef: _ref, ...rest }) => rest);
+}
+
+function notifyPersistError(): void {
+  if (persistFailed) return;
+  persistFailed = true;
   try {
-    const serializable = annotations.map(({ elementRef: _ref, ...rest }) => rest);
-    chrome.storage?.local?.set({ [getStorageKey()]: serializable });
+    useInspectorStore.getState().showToast('Could not save notes', '#f43f5e');
   } catch {
-    // Ignore outside extension context
+    // Store not ready yet.
+  }
+}
+
+function persistAnnotations(annotations: Annotation[], immediate = true): void {
+  // Capture the page key now so a debounced write always lands on the page
+  // the edit was made on, even if the URL changes before the timer fires.
+  const key = getStorageKey();
+  const snapshot = stripTransient(annotations);
+  const write = () => {
+    try {
+      if (!chrome?.storage?.local?.set) return;
+      const result = chrome.storage.local.set({ [key]: snapshot }) as unknown as
+        | Promise<void>
+        | undefined;
+      if (result && typeof result.catch === 'function') {
+        result
+          .then(() => {
+            persistFailed = false;
+          })
+          .catch(() => notifyPersistError());
+      }
+    } catch {
+      notifyPersistError();
+    }
+  };
+
+  flushPendingWrite();
+  if (immediate) {
+    write();
+  } else {
+    pendingWrite = write;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      pendingWrite = null;
+      write();
+    }, 220);
   }
 }
 
@@ -154,15 +226,213 @@ function reindexAnnotations(annotations: Annotation[]): Annotation[] {
   return annotations.map((item, idx) => ({ ...item, index: idx + 1 }));
 }
 
-export const useInspectorStore = create<InspectorState>((set) => ({
+const VALID_INTENTS: AnnotationIntent[] = ['fix', 'style', 'layout', 'a11y', 'copy', 'remove'];
+const VALID_PRIORITIES: AnnotationPriority[] = ['blocking', 'major', 'minor'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function spacing(value: unknown): BoxSpacing {
+  if (!isRecord(value)) return { top: 0, left: 0, right: 0, bottom: 0 };
+  return {
+    top: num(value.top),
+    right: num(value.right),
+    bottom: num(value.bottom),
+    left: num(value.left),
+  };
+}
+
+function normalizeContext(raw: unknown): ElementContext | null {
+  if (!isRecord(raw)) return null;
+  const tag = typeof raw.tag === 'string' && raw.tag ? raw.tag : 'div';
+  const layoutRaw = isRecord(raw.layoutStyles) ? raw.layoutStyles : {};
+  const a11yRaw = isRecord(raw.a11y) ? raw.a11y : {};
+  const borderRaw = isRecord(layoutRaw.border) ? layoutRaw.border : {};
+  const layoutStyles: LayoutStyles = {
+    display: typeof layoutRaw.display === 'string' ? layoutRaw.display : 'block',
+    position: typeof layoutRaw.position === 'string' ? layoutRaw.position : 'static',
+    zIndex: typeof layoutRaw.zIndex === 'string' ? layoutRaw.zIndex : 'auto',
+    overflow: typeof layoutRaw.overflow === 'string' ? layoutRaw.overflow : 'visible',
+    borderRadius: typeof layoutRaw.borderRadius === 'string' ? layoutRaw.borderRadius : '0px',
+    boxShadow: typeof layoutRaw.boxShadow === 'string' ? layoutRaw.boxShadow : 'none',
+    opacity: typeof layoutRaw.opacity === 'string' ? layoutRaw.opacity : '1',
+    border: {
+      top: num(borderRaw.top),
+      right: num(borderRaw.right),
+      bottom: num(borderRaw.bottom),
+      left: num(borderRaw.left),
+    },
+  };
+  if (typeof layoutRaw.flexDirection === 'string') layoutStyles.flexDirection = layoutRaw.flexDirection;
+  if (typeof layoutRaw.justifyContent === 'string') layoutStyles.justifyContent = layoutRaw.justifyContent;
+  if (typeof layoutRaw.alignItems === 'string') layoutStyles.alignItems = layoutRaw.alignItems;
+  if (typeof layoutRaw.gap === 'string') layoutStyles.gap = layoutRaw.gap;
+  if (typeof layoutRaw.gridTemplateColumns === 'string') layoutStyles.gridTemplateColumns = layoutRaw.gridTemplateColumns;
+  if (typeof layoutRaw.transition === 'string') layoutStyles.transition = layoutRaw.transition;
+  if (typeof layoutRaw.animation === 'string') layoutStyles.animation = layoutRaw.animation;
+
+  const a11y: A11yAudit = {
+    contrastRatio:
+      typeof a11yRaw.contrastRatio === 'number' && Number.isFinite(a11yRaw.contrastRatio)
+        ? a11yRaw.contrastRatio
+        : null,
+    wcagAA: typeof a11yRaw.wcagAA === 'boolean' ? a11yRaw.wcagAA : null,
+    wcagAAA: typeof a11yRaw.wcagAAA === 'boolean' ? a11yRaw.wcagAAA : null,
+    role: typeof a11yRaw.role === 'string' ? a11yRaw.role : null,
+    issues: Array.isArray(a11yRaw.issues) ? a11yRaw.issues.filter((x): x is string => typeof x === 'string') : [],
+  };
+
+  const classes = Array.isArray(raw.classes)
+    ? raw.classes.filter((c): c is string => typeof c === 'string')
+    : [];
+  const breadcrumb = Array.isArray(raw.breadcrumb)
+    ? raw.breadcrumb.filter((c): c is string => typeof c === 'string')
+    : [];
+  const warnings: LayoutWarning[] = Array.isArray(raw.layoutWarnings)
+    ? raw.layoutWarnings
+        .filter(isRecord)
+        .map((w) => ({
+          id: typeof w.id === 'string' ? w.id : 'warning',
+          title: typeof w.title === 'string' ? w.title : 'Warning',
+          detail: typeof w.detail === 'string' ? w.detail : '',
+        }))
+    : [];
+
+  const normalizedProps = normalizeProps(raw.props);
+  const normalizedAsset = normalizeAssetInfo(raw.assetInfo);
+
+  return {
+    tag,
+    id: typeof raw.id === 'string' ? raw.id : null,
+    classes,
+    width: num(raw.width),
+    height: num(raw.height),
+    fontFamily: typeof raw.fontFamily === 'string' ? raw.fontFamily : 'system-ui',
+    fontSize: typeof raw.fontSize === 'string' ? raw.fontSize : '16px',
+    fontWeight: typeof raw.fontWeight === 'string' ? raw.fontWeight : '400',
+    lineHeight: typeof raw.lineHeight === 'string' ? raw.lineHeight : 'normal',
+    color: typeof raw.color === 'string' ? raw.color : '#000000',
+    backgroundColor: typeof raw.backgroundColor === 'string' ? raw.backgroundColor : 'transparent',
+    margin: spacing(raw.margin),
+    padding: spacing(raw.padding),
+    selector: typeof raw.selector === 'string' ? raw.selector : tag,
+    breadcrumb,
+    layoutWarnings: warnings,
+    a11y,
+    layoutStyles,
+    ...(normalizedAsset ? { assetInfo: normalizedAsset } : {}),
+    ...(normalizedProps ? { props: normalizedProps } : {}),
+    ...(typeof raw.textSnippet === 'string' ? { textSnippet: raw.textSnippet } : {}),
+    ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
+    ...(typeof raw.nearbyText === 'string' ? { nearbyText: raw.nearbyText } : {}),
+    ...(typeof raw.componentName === 'string' ? { componentName: raw.componentName } : {}),
+    ...(typeof raw.filePath === 'string' ? { filePath: raw.filePath } : {}),
+    ...(typeof raw.lineNumber === 'number' && Number.isFinite(raw.lineNumber)
+      ? { lineNumber: raw.lineNumber }
+      : {}),
+    ...(raw.framework === 'react' || raw.framework === 'vue' || raw.framework === 'dom'
+      ? { framework: raw.framework }
+      : {}),
+    ...(Array.isArray(raw.cssTokens)
+      ? { cssTokens: raw.cssTokens.filter((x): x is string => typeof x === 'string') }
+      : {}),
+  };
+}
+
+function cleanStoredString(value: unknown, maxLength = 160): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.slice(0, maxLength);
+}
+
+function normalizeProps(raw: unknown): Record<string, string> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (Object.keys(out).length >= 8) break;
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      continue;
+    }
+    const safeKey = cleanStoredString(key, 48);
+    const safeValue = cleanStoredString(String(value), 120);
+    if (safeKey && safeValue) out[safeKey] = safeValue;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeAssetInfo(raw: unknown): AssetInfo | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (raw.kind === 'img') {
+    return {
+      kind: 'img',
+      naturalWidth: num(raw.naturalWidth),
+      naturalHeight: num(raw.naturalHeight),
+    };
+  }
+  if (raw.kind === 'svg') {
+    return {
+      kind: 'svg',
+      viewBox: typeof raw.viewBox === 'string' ? raw.viewBox.slice(0, 240) : null,
+      ...(typeof raw.svgCode === 'string' ? { svgCode: raw.svgCode.slice(0, 200_000) } : {}),
+    };
+  }
+  return undefined;
+}
+
+function hydrateAnnotation(raw: unknown, idx: number): Annotation | null {
+  if (!isRecord(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id : null;
+  const context = normalizeContext(raw.context);
+  if (!id || !context) return null;
+  const fallbackSelector = typeof raw.fallbackSelector === 'string' ? raw.fallbackSelector : '';
+  const rectRaw = isRecord(raw.rect) ? raw.rect : {};
+  const rect: AnnotationRect = {
+    top: num(rectRaw.top),
+    left: num(rectRaw.left),
+    width: num(rectRaw.width),
+    height: num(rectRaw.height),
+  };
+  const el = safeQuerySelector(fallbackSelector);
+  const intent = VALID_INTENTS.includes(raw.intent as AnnotationIntent)
+    ? (raw.intent as AnnotationIntent)
+    : 'fix';
+  const priority = VALID_PRIORITIES.includes(raw.priority as AnnotationPriority)
+    ? (raw.priority as AnnotationPriority)
+    : undefined;
+  return {
+    id,
+    index: idx + 1,
+    intent,
+    ...(priority ? { priority } : {}),
+    comment: typeof raw.comment === 'string' ? raw.comment : '',
+    elementRef: el && typeof WeakRef !== 'undefined' ? new WeakRef(el) : null,
+    fallbackSelector,
+    rect,
+    context,
+    ...(typeof raw.screenshotDataUrl === 'string' &&
+    /^data:image\/(png|jpeg|webp);base64,/.test(raw.screenshotDataUrl)
+      ? { screenshotDataUrl: raw.screenshotDataUrl }
+      : {}),
+    createdAt: num(raw.createdAt, Date.now()),
+  };
+}
+
+export const useInspectorStore = create<InspectorState>((set, get) => ({
   isActive: false,
   isLocked: false,
   hoveredRect: null,
   selectedElement: null,
   context: null,
-  pinnedContexts: [],
   showGrid: false,
-  showRerenders: false,
   ideProtocol: 'vscode',
   hudPosition: { x: 20, y: 20 },
   mode: 'inspect',
@@ -170,13 +440,29 @@ export const useInspectorStore = create<InspectorState>((set) => ({
   activeAnnotationId: null,
   pendingAnnotation: null,
   isSnappingMode: false,
+  isColorPickerActive: false,
+  toast: null,
   pendingSnapDataUrl: null,
+  reselectAnnotationId: null,
   toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
-  toggleRerenders: () => set((state) => ({ showRerenders: !state.showRerenders })),
+  setColorPickerActive: (isColorPickerActive) => set({ isColorPickerActive }),
+  showToast: (text, color) => {
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+    }
+    set({ toast: { text, color } });
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      set({ toast: null });
+    }, 1800);
+  },
   setIdeProtocol: (ideProtocol) => {
     set({ ideProtocol });
     try {
-      chrome.storage?.local?.set({ ideProtocol });
+      const result = chrome.storage?.local?.set({ ideProtocol }) as unknown as
+        | Promise<void>
+        | undefined;
+      if (result && typeof result.catch === 'function') result.catch(() => {});
     } catch {
       // Ignore outside extension context
     }
@@ -189,6 +475,11 @@ export const useInspectorStore = create<InspectorState>((set) => ({
       selectedElement: null,
       context: null,
       pendingAnnotation: null,
+      activeAnnotationId: null,
+      reselectAnnotationId: null,
+      isSnappingMode: false,
+      isColorPickerActive: false,
+      pendingSnapDataUrl: null,
       mode: 'inspect',
     })),
   setActive: (isActive) =>
@@ -199,31 +490,45 @@ export const useInspectorStore = create<InspectorState>((set) => ({
       selectedElement: null,
       context: null,
       pendingAnnotation: null,
+      activeAnnotationId: null,
+      reselectAnnotationId: null,
+      isSnappingMode: false,
+      isColorPickerActive: false,
+      pendingSnapDataUrl: null,
       mode: 'inspect',
     }),
   setLocked: (isLocked) => set({ isLocked }),
   setHovered: (hoveredRect, context, el = null) =>
     set({ hoveredRect, context, selectedElement: el }),
-  pinCurrent: () =>
-    set((state) => {
-      if (!state.context) return state;
-      const next = [...state.pinnedContexts.slice(-1), state.context];
-      return { pinnedContexts: next };
-    }),
-  clearPinned: () => set({ pinnedContexts: [] }),
   mergeComponentMetadata: (meta) =>
-    set((state) => (state.context ? { context: { ...state.context, ...meta } } : state)),
+    set((state) => {
+      const pendingAnnotation =
+        state.pendingAnnotation &&
+        state.pendingAnnotation.element === state.selectedElement
+          ? {
+              ...state.pendingAnnotation,
+              context: { ...state.pendingAnnotation.context, ...meta },
+            }
+          : state.pendingAnnotation;
+      const context = state.context ? { ...state.context, ...meta } : state.context;
+      return { context, pendingAnnotation };
+    }),
   setHudPosition: (hudPosition) => set({ hudPosition }),
   setMode: (mode) => set({ mode, pendingAnnotation: null }),
   setActiveAnnotationId: (activeAnnotationId) => set({ activeAnnotationId }),
   setPendingAnnotation: (pendingAnnotation) => set({ pendingAnnotation }),
   setSnappingMode: (isSnappingMode) => set({ isSnappingMode }),
   setPendingSnapDataUrl: (pendingSnapDataUrl) => set({ pendingSnapDataUrl }),
-  addAnnotation: ({ element, rect, context, intent, comment, screenshotDataUrl }) => {
+  setReselectAnnotationId: (reselectAnnotationId) => set({ reselectAnnotationId }),
+  addAnnotation: ({ element, rect, context, intent, priority, comment, screenshotDataUrl }) => {
     const newAnnotation: Annotation = {
-      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id:
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       index: 0,
       intent,
+      priority,
       comment: comment.trim(),
       elementRef: typeof WeakRef !== 'undefined' ? new WeakRef(element) : null,
       fallbackSelector: context.selector,
@@ -233,8 +538,9 @@ export const useInspectorStore = create<InspectorState>((set) => ({
       createdAt: Date.now(),
     };
     set((state) => {
+      annotationsMutated++;
       const next = reindexAnnotations([...state.annotations, newAnnotation]);
-      persistAnnotations(next);
+      persistAnnotations(next, true);
       return {
         annotations: next,
         activeAnnotationId: newAnnotation.id,
@@ -243,53 +549,100 @@ export const useInspectorStore = create<InspectorState>((set) => ({
     });
     return newAnnotation;
   },
+  rebindAnnotation: (id, element, rect, context) =>
+    set((state) => {
+      annotationsMutated++;
+      const next = state.annotations.map((ann) =>
+        ann.id === id
+          ? {
+              ...ann,
+              elementRef: typeof WeakRef !== 'undefined' ? new WeakRef(element) : null,
+              fallbackSelector: context.selector,
+              rect,
+              context,
+              screenshotDataUrl: undefined,
+            }
+          : ann
+      );
+      persistAnnotations(next, true);
+      return { annotations: next, reselectAnnotationId: null, activeAnnotationId: id };
+    }),
   updateAnnotation: (id, updates) =>
     set((state) => {
       const next = state.annotations.map((ann) =>
         ann.id === id ? { ...ann, ...updates } : ann
       );
-      persistAnnotations(next);
+      // Typing in a comment textarea updates frequently; debounce storage writes.
+      persistAnnotations(next, false);
       return { annotations: next };
     }),
   removeAnnotation: (id) =>
     set((state) => {
+      annotationsMutated++;
       const next = reindexAnnotations(state.annotations.filter((ann) => ann.id !== id));
-      persistAnnotations(next);
+      persistAnnotations(next, true);
       return {
         annotations: next,
         activeAnnotationId: state.activeAnnotationId === id ? null : state.activeAnnotationId,
       };
     }),
   clearAnnotations: () => {
-    persistAnnotations([]);
+    annotationsMutated++;
+    persistAnnotations([], true);
     set({ annotations: [], activeAnnotationId: null, pendingAnnotation: null });
   },
   loadAnnotationsForPage: async () => {
+    const generation = ++loadGeneration;
+    const mutatedAtStart = annotationsMutated;
     try {
       const key = getStorageKey();
       const result = await chrome.storage?.local?.get(key);
+      if (generation !== loadGeneration) return;
       const saved = result?.[key];
-      if (Array.isArray(saved)) {
-        const hydrated: Annotation[] = saved.map((item, idx) => {
-          const el = item.fallbackSelector ? document.querySelector(item.fallbackSelector) : null;
-          return {
-            ...item,
-            index: idx + 1,
-            elementRef: el && typeof WeakRef !== 'undefined' ? new WeakRef(el) : null,
-          };
-        });
-        set({ annotations: hydrated });
-      }
+      if (!Array.isArray(saved)) return;
+      const hydrated = saved
+        .map((item, idx) => hydrateAnnotation(item, idx))
+        .filter((a): a is Annotation => a !== null);
+      if (hydrated.length === 0) return;
+
+      // Preserve annotations added while storage was loading, but don't
+      // resurrect notes the user explicitly cleared during the load.
+      const existing = get().annotations;
+      if (existing.length === 0 && annotationsMutated !== mutatedAtStart) return;
+      const existingIds = new Set(existing.map((a) => a.id));
+      const merged = reindexAnnotations([
+        ...hydrated.filter((a) => !existingIds.has(a.id)),
+        ...existing,
+      ]);
+      set({ annotations: merged });
     } catch {
-      // Ignore outside extension context
+      // Ignore outside extension context / corrupt storage
     }
+  },
+  switchPage: async () => {
+    // Persist any debounced edit to the page being left, then swap annotation state.
+    flushPendingWrite();
+    set({
+      annotations: [],
+      activeAnnotationId: null,
+      pendingAnnotation: null,
+      reselectAnnotationId: null,
+    });
+    await get().loadAnnotationsForPage();
   },
   reset: () =>
     set({
       isActive: false,
       isLocked: false,
       hoveredRect: null,
+      selectedElement: null,
       context: null,
       pendingAnnotation: null,
+      activeAnnotationId: null,
+      reselectAnnotationId: null,
+      isSnappingMode: false,
+      isColorPickerActive: false,
+      pendingSnapDataUrl: null,
+      mode: 'inspect',
     }),
 }));

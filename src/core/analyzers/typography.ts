@@ -19,6 +19,29 @@ function parseBoxSpacing(
   };
 }
 
+function getTextContext(el: Element): Pick<ElementContext, 'textSnippet' | 'section' | 'nearbyText'> {
+  const result: Pick<ElementContext, 'textSnippet' | 'section' | 'nearbyText'> = {};
+
+  const rawText = el.textContent?.trim().replace(/\s+/g, ' ');
+  if (rawText) {
+    result.textSnippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
+  }
+
+  const sectionEl = el.closest('section, article, main, header, footer');
+  const heading = sectionEl?.querySelector('h1, h2, h3, h4');
+  const headingText = heading?.textContent?.trim().replace(/\s+/g, ' ');
+  if (headingText) {
+    result.section = headingText.length > 80 ? `${headingText.slice(0, 80)}…` : headingText;
+  }
+
+  const prevText = el.previousElementSibling?.textContent?.trim().replace(/\s+/g, ' ');
+  if (prevText) {
+    result.nearbyText = prevText.length > 60 ? `${prevText.slice(0, 60)}…` : prevText;
+  }
+
+  return result;
+}
+
 /**
  * Extracts core DOM, box-model, and typography context from an element.
  */
@@ -51,5 +74,6 @@ export function analyzeElement(el: Element): ElementContext {
     layoutStyles: extractLayoutStyles(el),
     assetInfo: inspectAsset(el),
     cssTokens: resolveCssTokens(colorHex, style.fontSize),
+    ...getTextContext(el),
   };
 }

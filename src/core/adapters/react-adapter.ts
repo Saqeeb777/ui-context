@@ -5,9 +5,14 @@ interface ReactDebugSource {
   lineNumber?: number;
 }
 
+interface ReactDebugInfoEntry {
+  source?: ReactDebugSource;
+}
+
 interface ReactFiber {
-  type?: string | { displayName?: string; name?: string };
+  type?: string | { displayName?: string; name?: string } | null;
   _debugSource?: ReactDebugSource;
+  _debugInfo?: ReactDebugInfoEntry[];
   memoizedProps?: Record<string, unknown>;
   return?: ReactFiber | null;
 }
@@ -15,24 +20,42 @@ interface ReactFiber {
 function serializeProps(raw?: Record<string, unknown>): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (k === 'children' || typeof v === 'function') continue;
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      out[k] = String(v).slice(0, 48);
-    } else if (v && typeof v === 'object') {
-      out[k] = Array.isArray(v) ? `Array(${v.length})` : '{...}';
+  try {
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === 'children' || typeof v === 'function') continue;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        out[k] = String(v).slice(0, 48);
+      } else if (v && typeof v === 'object') {
+        out[k] = Array.isArray(v) ? `Array(${v.length})` : '{...}';
+      }
+      if (Object.keys(out).length >= 6) break;
     }
-    if (Object.keys(out).length >= 6) break;
+  } catch {
+    // Ignore hostile/throwing prop getters.
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function getReactFiber(el: Element): ReactFiber | null {
-  const key = Object.keys(el).find(
-    (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
-  );
-  if (!key) return null;
-  return (el as unknown as Record<string, ReactFiber>)[key] ?? null;
+  try {
+    const key = Object.keys(el).find(
+      (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
+    );
+    if (!key) return null;
+    return (el as unknown as Record<string, ReactFiber>)[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readDebugSource(fiber: ReactFiber): ReactDebugSource | undefined {
+  if (fiber._debugSource?.fileName) return fiber._debugSource;
+  if (Array.isArray(fiber._debugInfo)) {
+    for (const entry of fiber._debugInfo) {
+      if (entry?.source?.fileName) return entry.source;
+    }
+  }
+  return undefined;
 }
 
 export const ReactAdapter: FrameworkAdapter = {
@@ -49,17 +72,26 @@ export const ReactAdapter: FrameworkAdapter = {
     // Walk up the fiber tree to find the nearest composite (user) component
     let current: ReactFiber | null | undefined = fiber;
     let steps = 0;
-    while (current && steps < 25) {
-      if (typeof current.type === 'function' || typeof current.type === 'object') {
-        const name = current.type?.displayName || current.type?.name;
+    while (current && steps < 40) {
+      const rawType = current.type as unknown;
+      if (typeof rawType === 'function' || (rawType && typeof rawType === 'object')) {
+        const name =
+          typeof rawType === 'function'
+            ? (rawType as { displayName?: string; name?: string }).displayName ||
+              (rawType as { name?: string }).name
+            : (rawType as { displayName?: string; name?: string }).displayName ||
+              (rawType as { name?: string }).name;
         if (name && !componentName) {
           componentName = name;
           props = serializeProps(current.memoizedProps);
         }
       }
-      if (current._debugSource?.fileName && !filePath) {
-        filePath = current._debugSource.fileName;
-        lineNumber = current._debugSource.lineNumber;
+      if (!filePath) {
+        const source = readDebugSource(current);
+        if (source?.fileName) {
+          filePath = source.fileName;
+          lineNumber = source.lineNumber;
+        }
       }
       if (componentName && filePath) break;
       current = current.return;

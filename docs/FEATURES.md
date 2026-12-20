@@ -8,7 +8,6 @@
   - Element width exceeding viewport width
 - **WCAG 2.1 Contrast:** Walks up the DOM to resolve the effective background color and computes `AA` / `AAA` / `Fail` contrast ratios.
 - **Live Style Tweaker:** Edit `Font Size`, `Padding`, and `Text Color` (with `<input type="color">`) live on the selected element, **Reset** inline styles, or **Copy CSS**.
-- **Pin & Diff:** Pin 2 elements to see a live diff of differing dimensions, fonts, colors, padding, and margin.
 
 ## 2. Box & Layout Tab
 - **Box-Model Diagram:** Visualizes `margin`, `border`, `padding`, and `width × height`.
@@ -20,7 +19,17 @@
 ## 4. Toolbar & Overlay Controls
 - **Breakpoint Badge:** Live Tailwind breakpoint (`xs`–`2xl`) + viewport width.
 - **Pipette (Eyedropper):** Pick any pixel color from the screen and copy its hex code.
-- **Re-render Highlighter:** `MutationObserver` flashes elements when they update.
-- **8px Baseline Grid:** Viewport-wide `8px` alignment grid.
-- **Camera:** Captures and downloads a cropped PNG of the selected element.
+- **Responsive Column Grid:** Viewport-wide 12 / 8 / 4 column grid overlay with gutters.
+- **Camera (PNG button):** Captures only the selected element (extension UI hidden) and saves the cropped PNG to `Downloads/UI-Context-Inspector/`.
 - **Resize Handle:** Drag the bottom-right corner of the HUD to resize width (`340px`–`720px`).
+
+## 5. Annotate & Review
+- **Annotate Mode / Shift+Click:** Click any element to attach a numbered review note with intent (`fix`, `layout`, `style`, `a11y`, `copy`, `remove`), priority (`blocking`, `major`, `minor`), and optional comment.
+- **Snap Region:** Drag a region to capture a clean cropped screenshot (extension UI hidden), copied to the clipboard and attached to the note.
+- **Review Tab:** Renumbered annotation list with editable comments, per-note PNG copy/download, element re-bind, and prompt export (`agent`, `concise`, `json`).
+- **Persistence:** Notes are saved per page URL in `chrome.storage.local` and reloaded on SPA route changes.
+
+## Permissions
+- `activeTab` — toggle the inspector on the current tab and capture screenshots.
+- `storage`, `unlimitedStorage` — persist annotations (including snap screenshots) and IDE preference locally.
+- `downloads` — save PNG files into `Downloads/UI-Context-Inspector/`.

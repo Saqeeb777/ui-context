@@ -3,6 +3,7 @@ import { Camera, Check } from 'lucide-react';
 import {
   useInspectorStore,
   type AnnotationIntent,
+  type AnnotationPriority,
 } from '@/store/inspector-store';
 import { clampToViewport } from '@/utils/dom';
 import { isMeaningfulComponentName } from '@/utils/formatters';
@@ -13,11 +14,17 @@ const INTENTS: { value: AnnotationIntent; label: string; color: string }[] = [
   { value: 'style', label: 'Style', color: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
   { value: 'a11y', label: 'A11y', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
   { value: 'copy', label: 'Copy', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-  { value: 'remove', label: 'Remove', color: 'bg-zinc-500/20 text-zinc-300 border-zinc-500/40' },
+  { value: 'remove', label: 'Remove', color: 'bg-rose-950/70 text-rose-200 border-rose-500/40' },
 ];
 
-const POPOVER_WIDTH = 300;
-const POPOVER_HEIGHT = 210;
+const PRIORITIES: { value: AnnotationPriority; label: string; color: string }[] = [
+  { value: 'blocking', label: 'Blocking', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+  { value: 'major', label: 'Major', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+  { value: 'minor', label: 'Minor', color: 'bg-slate-600/45 text-slate-100 border-slate-400/50' },
+];
+
+const POPOVER_WIDTH = 312;
+const POPOVER_HEIGHT = 245;
 
 export function AnnotationPopover() {
   const isActive = useInspectorStore((s) => s.isActive);
@@ -30,6 +37,7 @@ export function AnnotationPopover() {
   const addAnnotation = useInspectorStore((s) => s.addAnnotation);
 
   const [intent, setIntent] = useState<AnnotationIntent>('fix');
+  const [priority, setPriority] = useState<AnnotationPriority>('major');
   const [comment, setComment] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | undefined>(undefined);
   const [isSaving, setIsSaving] = useState(false);
@@ -39,8 +47,14 @@ export function AnnotationPopover() {
     if (pendingAnnotation) {
       setComment('');
       setIntent('fix');
+      setPriority('major');
       setScreenshotDataUrl(undefined);
-      setTimeout(() => textareaRef.current?.focus(), 0);
+      setTimeout(() => {
+        if (textareaRef.current) {
+          textareaRef.current.style.height = 'auto';
+          textareaRef.current.focus();
+        }
+      }, 0);
     }
   }, [pendingAnnotation]);
 
@@ -54,12 +68,13 @@ export function AnnotationPopover() {
 
   if (!isActive || isSnappingMode || !pendingAnnotation) return null;
 
-  const { rect, context, element } = pendingAnnotation;
+  const { rect, context, element, cursor } = pendingAnnotation;
+  const estimatedHeight = POPOVER_HEIGHT + (screenshotDataUrl ? 128 : 0);
   const pos = clampToViewport(
-    rect.left,
-    rect.top + rect.height + 8,
+    cursor ? cursor.x + 12 : rect.left,
+    cursor ? cursor.y + 12 : rect.top + rect.height + 8,
     POPOVER_WIDTH,
-    POPOVER_HEIGHT
+    estimatedHeight
   );
 
   const handleSnap = () => {
@@ -78,6 +93,7 @@ export function AnnotationPopover() {
       rect,
       context,
       intent,
+      priority,
       comment,
       screenshotDataUrl,
     });
@@ -123,22 +139,46 @@ export function AnnotationPopover() {
         ))}
       </div>
 
+      <div className="mb-2 flex items-center gap-1">
+        <span className="mr-1 text-[10px] text-zinc-500">Priority:</span>
+        {PRIORITIES.map((p) => (
+          <button
+            key={p.value}
+            type="button"
+            onClick={() => setPriority(p.value)}
+            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+              priority === p.value
+                ? p.color
+                : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
       <textarea
         ref={textareaRef}
         value={comment}
-        onChange={(e) => setComment(e.target.value)}
+        onChange={(e) => {
+          setComment(e.target.value);
+          const el = e.currentTarget;
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.preventDefault();
+            e.stopPropagation();
             setPendingAnnotation(null);
-          } else if (e.key === 'Enter' && !e.shiftKey) {
+          } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void handleSave();
           }
         }}
         placeholder="Describe the change… (Enter to save)"
         rows={3}
-        className="w-full resize-none rounded-xl border border-white/10 bg-black/40 p-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/60 focus:outline-none"
+        className="min-h-[68px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl border border-white/10 bg-black/40 p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/60 focus:outline-none"
       />
 
       {screenshotDataUrl && (

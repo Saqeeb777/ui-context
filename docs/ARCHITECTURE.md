@@ -28,7 +28,9 @@ flowchart LR
    - Uses the **Adapter Pattern** (`ReactAdapter`, `VueAdapter`, `DomAdapter`) to extract component name, source file/line, and serialized props.
    - Posts `UI_CTX_INSPECT_RESPONSE` back to the content script.
 3. **Background Service Worker (`src/background/service-worker.ts`):**
-   - Handles toolbar icon clicks, `Alt+I` command, and `CAPTURE_ELEMENT_SCREENSHOT` via `chrome.tabs.captureVisibleTab`.
+   - Handles toolbar icon clicks, `Alt+I` command, `CAPTURE_ELEMENT_SCREENSHOT` via `chrome.tabs.captureVisibleTab`, and saving PNGs via `chrome.downloads` into `Downloads/UI-Context-Inspector/`.
+4. **Annotation Persistence (`src/store/inspector-store.ts`):**
+   - Annotations are stored per URL in `chrome.storage.local` and reloaded on SPA route changes (`popstate`, `hashchange`, Navigation API).
 
 ---
 
@@ -40,18 +42,18 @@ src/
 ├── background/
 │   └── service-worker.ts         # Toolbar toggle, Alt+I command, tab screenshot capture
 ├── content/
-│   ├── index.tsx                 # Shadow DOM mount & Chrome message listener
+│   ├── index.tsx                 # Shadow DOM mount, route-change watcher & Chrome message listener
 │   └── page-bridge.ts            # MAIN world script for React/Vue metadata
 ├── core/
 │   ├── adapters/                 # React, Vue, and DOM fallback adapters
-│   ├── analyzers/                # Typography, Layout Doctor, Selector, a11y, Assets, Tokens, Diff
+│   ├── analyzers/                # Typography, Layout Doctor, Selector, a11y, Assets, Tokens, Page Audit
 │   └── exporters/                # Tailwind utility mapper
 ├── store/
-│   └── inspector-store.ts        # Zustand state (locked, pinned, grid, re-renders, IDE protocol)
+│   └── inspector-store.ts        # Zustand state (lock, grid, annotations, IDE protocol, persistence)
 ├── ui/
-│   ├── components/               # CopyButton, BoxModelDiagram
+│   ├── components/               # Toast, ErrorBoundary, CopyButton, BoxModelDiagram, AnnotationPopover, SnapOverlay
 │   ├── hooks/                    # useElementPicker
 │   ├── panels/                   # InspectorHUD, HighlighterOverlay
 │   └── styles/                   # Scoped Shadow DOM Tailwind + thin scrollbar
-└── utils/                        # DOM clamping, color/px formatters, canvas screenshot cropper
+└── utils/                        # DOM helpers, metadata sanitizers, formatters, screenshot cropper/file saver
 ```

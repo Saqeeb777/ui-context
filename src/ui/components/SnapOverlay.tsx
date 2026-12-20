@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useInspectorStore } from '@/store/inspector-store';
 import { captureElementDataUrl } from '@/utils/screenshot';
 
@@ -13,17 +13,25 @@ export function SnapOverlay() {
   const isSnappingMode = useInspectorStore((s) => s.isSnappingMode);
   const setSnappingMode = useInspectorStore((s) => s.setSnappingMode);
   const setPendingSnapDataUrl = useInspectorStore((s) => s.setPendingSnapDataUrl);
+  const showToast = useInspectorStore((s) => s.showToast);
   const [drag, setDrag] = useState<DragBox | null>(null);
+  const dragRef = useRef<DragBox | null>(null);
+
+  const updateDrag = (next: DragBox | null) => {
+    dragRef.current = next;
+    setDrag(next);
+  };
 
   useEffect(() => {
     if (!isSnappingMode) {
-      setDrag(null);
+      updateDrag(null);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setDrag(null);
+        e.stopImmediatePropagation();
+        updateDrag(null);
         setSnappingMode(false);
       }
     };
@@ -42,19 +50,41 @@ export function SnapOverlay() {
       )
     : null;
 
-  const handleMouseUp = async () => {
-    if (!rect || rect.width < 8 || rect.height < 8) {
-      setDrag(null);
+  const handlePointerUp = async () => {
+    const live = dragRef.current;
+    updateDrag(null);
+    const finalRect = live
+      ? new DOMRect(
+          Math.min(live.startX, live.currentX),
+          Math.min(live.startY, live.currentY),
+          Math.abs(live.currentX - live.startX),
+          Math.abs(live.currentY - live.startY)
+        )
+      : rect;
+    if (!finalRect || finalRect.width < 8 || finalRect.height < 8) {
       return;
     }
-    setDrag(null);
     try {
-      const dataUrl = await captureElementDataUrl(rect);
+      const dataUrl = await captureElementDataUrl(finalRect);
       if (dataUrl) {
         setPendingSnapDataUrl(dataUrl);
+        try {
+          const ClipboardItemCtor = (
+            window as unknown as { ClipboardItem?: typeof ClipboardItem }
+          ).ClipboardItem;
+          if (!navigator.clipboard?.write || !ClipboardItemCtor) throw new Error('unsupported');
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          await navigator.clipboard.write([new ClipboardItemCtor({ 'image/png': blob })]);
+          showToast('Screenshot Copied ✓');
+        } catch {
+          showToast('Screenshot Captured ✓ (use Copy in Review)');
+        }
+      } else {
+        showToast('Screenshot Failed', '#f43f5e');
       }
     } catch {
-      // Ignore capture errors
+      showToast('Screenshot Failed', '#f43f5e');
     } finally {
       setSnappingMode(false);
     }
@@ -64,21 +94,25 @@ export function SnapOverlay() {
     <div
       data-ui-context-hud="true"
       className="fixed inset-0 z-[2147483647] cursor-crosshair bg-black/15"
-      onMouseDown={(e) => {
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        setDrag({
+        e.currentTarget.setPointerCapture(e.pointerId);
+        updateDrag({
           startX: e.clientX,
           startY: e.clientY,
           currentX: e.clientX,
           currentY: e.clientY,
         });
       }}
-      onMouseMove={(e) => {
-        if (!drag) return;
-        setDrag({ ...drag, currentX: e.clientX, currentY: e.clientY });
+      onPointerMove={(e) => {
+        const current = dragRef.current;
+        if (!current) return;
+        updateDrag({ ...current, currentX: e.clientX, currentY: e.clientY });
       }}
-      onMouseUp={() => void handleMouseUp()}
+      onPointerUp={() => void handlePointerUp()}
+      onPointerCancel={() => updateDrag(null)}
     >
       {!drag && (
         <div className="pointer-events-none fixed left-1/2 top-4 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/90 px-3.5 py-1.5 text-xs font-medium text-zinc-100 shadow-xl backdrop-blur-md">

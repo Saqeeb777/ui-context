@@ -1,7 +1,19 @@
 import { useEffect, useRef } from 'react';
 import { useInspectorStore } from '@/store/inspector-store';
 import { analyzeElement } from '@/core/analyzers/typography';
-import { isExtensionElement } from '@/utils/dom';
+import {
+  getDeepActiveElement,
+  getPostMessageTargetOrigin,
+  isEditableElement,
+  isExtensionElement,
+} from '@/utils/dom';
+import { sanitizeComponentMetadata } from '@/utils/metadata';
+
+const TARGET_ATTR = 'data-ui-context-target';
+
+function makeToken(): string {
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /**
  * Tracks hovered elements with rAF throttling and supports click-to-lock + Esc to exit.
@@ -17,30 +29,68 @@ export function useElementPicker(): void {
   const rafId = useRef<number | null>(null);
   const lastTarget = useRef<Element | null>(null);
   const latestRequestId = useRef<string | null>(null);
+  const markedElement = useRef<Element | null>(null);
+  const markerCleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isActive) return;
+
+    const clearMarker = () => {
+      if (markerCleanupTimer.current !== null) {
+        clearTimeout(markerCleanupTimer.current);
+        markerCleanupTimer.current = null;
+      }
+      if (markedElement.current) {
+        try {
+          markedElement.current.removeAttribute(TARGET_ATTR);
+        } catch {
+          // Ignore disconnected elements.
+        }
+        markedElement.current = null;
+      }
+    };
+
+    const requestMetadata = (target: Element, x: number, y: number) => {
+      clearMarker();
+      const token = makeToken();
+      latestRequestId.current = token;
+      try {
+        target.setAttribute(TARGET_ATTR, token);
+        markedElement.current = target;
+      } catch {
+        // Ignore elements that reject attributes.
+      }
+      markerCleanupTimer.current = setTimeout(() => {
+        if (latestRequestId.current === token) clearMarker();
+      }, 1200);
+      try {
+        window.postMessage(
+          { type: 'UI_CTX_INSPECT_REQUEST', requestId: token, token, x, y },
+          getPostMessageTargetOrigin()
+        );
+      } catch {
+        // Ignore postMessage failures on exotic documents.
+      }
+    };
 
     const handleBridgeMessage = (event: MessageEvent) => {
       if (event.source !== window) return;
       const data = event.data as {
         type?: string;
         requestId?: string;
-        metadata?: {
-          framework?: 'react' | 'vue' | 'dom';
-          componentName?: string;
-          filePath?: string;
-          lineNumber?: number;
-        };
+        metadata?: unknown;
       } | null;
 
       if (
-        data?.type === 'UI_CTX_INSPECT_RESPONSE' &&
-        data.requestId === latestRequestId.current &&
-        data.metadata
+        data?.type !== 'UI_CTX_INSPECT_RESPONSE' ||
+        data.requestId !== latestRequestId.current ||
+        !data.metadata
       ) {
-        mergeComponentMetadata(data.metadata);
+        return;
       }
+      const metadata = sanitizeComponentMetadata(data.metadata);
+      if (metadata) mergeComponentMetadata(metadata);
+      clearMarker();
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -60,47 +110,48 @@ export function useElementPicker(): void {
       const clientY = e.clientY;
 
       rafId.current = requestAnimationFrame(() => {
+        rafId.current = null;
+        if (!target.isConnected) return;
         const rect = target.getBoundingClientRect();
         const context = analyzeElement(target);
-        const rawText = target.textContent?.trim().replace(/\s+/g, ' ');
-        if (rawText) {
-          context.textSnippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
-        }
-        const sectionEl = target.closest('section, article, main, header, footer');
-        const heading = sectionEl?.querySelector('h1, h2, h3, h4');
-        const headingText = heading?.textContent?.trim().replace(/\s+/g, ' ');
-        if (headingText) {
-          context.section = headingText.length > 80 ? `${headingText.slice(0, 80)}…` : headingText;
-        }
-        const prevText = target.previousElementSibling?.textContent?.trim().replace(/\s+/g, ' ');
-        if (prevText) {
-          context.nearbyText = prevText.length > 60 ? `${prevText.slice(0, 60)}…` : prevText;
-        }
         setHovered(rect, context, target);
-
-        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        latestRequestId.current = requestId;
-        window.postMessage(
-          { type: 'UI_CTX_INSPECT_REQUEST', requestId, x: clientX, y: clientY },
-          window.location.origin
-        );
+        requestMetadata(target, clientX, clientY);
       });
     };
 
     const handleClick = (e: MouseEvent) => {
       if (isExtensionElement(e.target)) return;
+      if (!(e.target instanceof Element)) return;
+
+      const state = useInspectorStore.getState();
+      if (state.isSnappingMode || state.isColorPickerActive) return;
+
       e.preventDefault();
       e.stopPropagation();
 
-      const state = useInspectorStore.getState();
-      if (state.mode === 'annotate' || e.shiftKey) {
-        const target = e.target as Element;
+      const target = e.target;
+      if (state.reselectAnnotationId) {
         const rect = target.getBoundingClientRect();
-        const context = state.context ?? analyzeElement(target);
+        const context =
+          state.selectedElement === target && state.context ? state.context : analyzeElement(target);
+        state.rebindAnnotation(
+          state.reselectAnnotationId,
+          target,
+          { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+          context
+        );
+        return;
+      }
+
+      if (state.mode === 'annotate' || e.shiftKey) {
+        const rect = target.getBoundingClientRect();
+        const context =
+          state.selectedElement === target && state.context ? state.context : analyzeElement(target);
         state.setPendingAnnotation({
           element: target,
           rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
           context,
+          cursor: { x: e.clientX, y: e.clientY },
         });
         return;
       }
@@ -109,8 +160,22 @@ export function useElementPicker(): void {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
-        if (isLocked) {
+        // Let inputs/textareas inside the HUD handle their own Escape.
+        const active = getDeepActiveElement();
+        if (active && isExtensionElement(active) && isEditableElement(active)) return;
+
+        const state = useInspectorStore.getState();
+        if (state.reselectAnnotationId) {
+          state.setReselectAnnotationId(null);
+        } else if (state.pendingAnnotation) {
+          state.setPendingAnnotation(null);
+        } else if (state.isSnappingMode) {
+          state.setSnappingMode(false);
+        } else if (state.isColorPickerActive) {
+          state.setColorPickerActive(false);
+        } else if (isLocked) {
           setLocked(false);
         } else {
           setActive(false);
@@ -134,25 +199,13 @@ export function useElementPicker(): void {
         const rect = next.getBoundingClientRect();
         const context = analyzeElement(next);
         setHovered(rect, context, next);
-
-        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        latestRequestId.current = requestId;
-        window.postMessage(
-          {
-            type: 'UI_CTX_INSPECT_REQUEST',
-            requestId,
-            x: rect.left + rect.width / 2,
-            y: rect.top + rect.height / 2,
-          },
-          window.location.origin
-        );
+        requestMetadata(next, rect.left + rect.width / 2, rect.top + rect.height / 2);
       }
     };
 
     const handleScrollOrResize = () => {
-      if (!isLocked) return;
       const state = useInspectorStore.getState();
-      if (!state.selectedElement || !state.context) return;
+      if (!state.selectedElement || !state.selectedElement.isConnected || !state.context) return;
       setHovered(state.selectedElement.getBoundingClientRect(), state.context, state.selectedElement);
     };
 
@@ -165,6 +218,7 @@ export function useElementPicker(): void {
 
     return () => {
       if (rafId.current !== null) cancelAnimationFrame(rafId.current);
+      clearMarker();
       window.removeEventListener('message', handleBridgeMessage);
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
@@ -172,6 +226,7 @@ export function useElementPicker(): void {
       document.removeEventListener('click', handleClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);
       lastTarget.current = null;
+      latestRequestId.current = null;
     };
   }, [isActive, isLocked, setHovered, mergeComponentMetadata, setLocked, setActive]);
 }

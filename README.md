@@ -13,8 +13,7 @@ A modern, zero-DevTools **Manifest V3 browser extension** for frontend developer
 - **Smart Selector & Layout Doctor:** Generates resilient selectors (`data-testid`, `#id`, `getByRole`, or minimal CSS path) and flags `z-index` static traps, `sticky` overflow blockers, and horizontal overflow.
 - **WCAG 2.1 Contrast & a11y Audit:** Computes effective background luminance, `AA` / `AAA` / `Fail` badges, and missing `alt` / `aria-label` warnings.
 - **Live Style Tweaker:** Edit `Font Size`, `Padding`, and `Text Color` (with native color picker) live on the page, **Reset** inline edits, or copy the CSS diff.
-- **Pin & Side-by-Side Diff:** Pin up to 2 elements to compare their dimensions, typography, and differing styles.
-- **One-Click Exports:** Copy **CSS**, **Tailwind** utility classes, or **Markdown** context, or capture a cropped **PNG screenshot** of the element.
+- **One-Click Exports:** Copy **CSS**, **Tailwind** utility classes, or **Markdown** context, or use the **PNG** button to capture the selected element (extension UI hidden) and save it to `Downloads/UI-Context-Inspector/`.
 
 ### Box & Layout Tab
 - **Visual Box-Model Diagram:** Interactive Margin → Border → Padding → Content diagram with exact pixel values.
@@ -25,9 +24,8 @@ A modern, zero-DevTools **Manifest V3 browser extension** for frontend developer
 
 ### Viewport & Overlay Tools
 - **Live Breakpoint Badge:** Shows the current Tailwind breakpoint (`xs`–`2xl`) and viewport width.
-- **8px Baseline Grid:** Toggleable page-wide alignment grid.
+- **Responsive Column Grid:** Toggleable 12 / 8 / 4 column grid overlay.
 - **Figma-Style Alt-Measure:** Hold `Alt` while locked on an element to draw distance redlines to its parent container.
-- **Re-render Highlighter:** Flash elements when they mutate/re-render.
 - **Native Eyedropper:** Pick any pixel color from the screen and copy its hex value.
 
 ---

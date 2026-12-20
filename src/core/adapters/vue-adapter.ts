@@ -16,8 +16,19 @@ export const VueAdapter: FrameworkAdapter = {
       .__vueParentComponent;
     if (!instance) return null;
 
-    const componentName = instance.type?.__name || instance.type?.name;
-    const filePath = instance.type?.__file;
+    let current: VueComponentInstance | null | undefined = instance;
+    let componentName: string | undefined;
+    let filePath: string | undefined;
+    let steps = 0;
+
+    while (current && steps < 20) {
+      const name = current.type?.__name || current.type?.name;
+      if (!componentName && name) componentName = name;
+      if (!filePath && current.type?.__file) filePath = current.type.__file;
+      if (componentName && filePath) break;
+      current = current.parent;
+      steps++;
+    }
 
     return {
       framework: 'vue',

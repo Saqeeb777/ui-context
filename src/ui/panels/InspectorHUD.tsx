@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Download, ExternalLink, GripHorizontal, Lock, MessageSquarePlus, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, Camera, Check, Copy, Crosshair, Download, ExternalLink, LayoutGrid, Lock, MessageSquarePlus, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
 import { useInspectorStore, type IdeProtocol } from '@/store/inspector-store';
-import { clampToViewport } from '@/utils/dom';
+import { clampToViewport, copyTextToClipboard, safeQuerySelector } from '@/utils/dom';
+import { sanitizeFilePath, sanitizeLineNumber } from '@/utils/metadata';
 import { formatAnnotationsPrompt, formatPxWithRem, isMeaningfulComponentName, type PromptFormat } from '@/utils/formatters';
 import { CopyButton } from '@/ui/components/CopyButton';
 import { BoxModelDiagram } from '@/ui/components/BoxModelDiagram';
 import { runPageAudit, type PageAuditResult } from '@/core/analyzers/page-audit';
 import { toTailwindClasses } from '@/core/exporters/tailwind-mapper';
-import { diffElementStyles } from '@/core/analyzers/style-diff';
+import { captureElementScreenshot, downloadPngDataUrl } from '@/utils/screenshot';
 
 type HudTab = 'inspect' | 'layout' | 'audit' | 'review';
 
@@ -27,14 +28,14 @@ export function InspectorHUD() {
   const isActive = useInspectorStore((s) => s.isActive);
   const isSnappingMode = useInspectorStore((s) => s.isSnappingMode);
   const isLocked = useInspectorStore((s) => s.isLocked);
+  const ideProtocol = useInspectorStore((s) => s.ideProtocol);
   const context = useInspectorStore((s) => s.context);
   const selectedElement = useInspectorStore((s) => s.selectedElement);
-  const pinnedContexts = useInspectorStore((s) => s.pinnedContexts);
-  const ideProtocol = useInspectorStore((s) => s.ideProtocol);
   const hudPosition = useInspectorStore((s) => s.hudPosition);
   const setHudPosition = useInspectorStore((s) => s.setHudPosition);
   const setActive = useInspectorStore((s) => s.setActive);
   const setLocked = useInspectorStore((s) => s.setLocked);
+  const setIdeProtocol = useInspectorStore((s) => s.setIdeProtocol);
   const mode = useInspectorStore((s) => s.mode);
   const setMode = useInspectorStore((s) => s.setMode);
   const annotations = useInspectorStore((s) => s.annotations);
@@ -43,15 +44,27 @@ export function InspectorHUD() {
   const updateAnnotation = useInspectorStore((s) => s.updateAnnotation);
   const removeAnnotation = useInspectorStore((s) => s.removeAnnotation);
   const clearAnnotations = useInspectorStore((s) => s.clearAnnotations);
+  const reselectAnnotationId = useInspectorStore((s) => s.reselectAnnotationId);
+  const setReselectAnnotationId = useInspectorStore((s) => s.setReselectAnnotationId);
   const [promptFormat, setPromptFormat] = useState<PromptFormat>('agent');
-  const setIdeProtocol = useInspectorStore((s) => s.setIdeProtocol);
-  const clearPinned = useInspectorStore((s) => s.clearPinned);
+  const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
+  const setColorPickerActive = useInspectorStore((s) => s.setColorPickerActive);
+  const showGrid = useInspectorStore((s) => s.showGrid);
+  const toggleGrid = useInspectorStore((s) => s.toggleGrid);
+  const showToast = useInspectorStore((s) => s.showToast);
 
   const dragOffset = useRef<{ x: number; y: number } | null>(null);
   const resizeStart = useRef<{ x: number; width: number } | null>(null);
+  const editableTextNodesRef = useRef<{ node: Text; original: string }[]>([]);
+  const originalInlineRef = useRef<{ fontSize: string; padding: string; color: string }>({
+    fontSize: '',
+    padding: '',
+    color: '',
+  });
   const [hudWidth, setHudWidth] = useState(DEFAULT_HUD_WIDTH);
   const [showTweaker, setShowTweaker] = useState(false);
   const [tweaks, setTweaks] = useState<{ fontSize?: string; padding?: string; color?: string }>({});
+  const [liveTexts, setLiveTexts] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<HudTab>('inspect');
   const [auditResult, setAuditResult] = useState<PageAuditResult | null>(null);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -59,15 +72,28 @@ export function InspectorHUD() {
 
   const handleEyedropper = async () => {
     const EyeDropperCtor = (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
-    if (!EyeDropperCtor) return;
+    if (!EyeDropperCtor) {
+      showToast('Eyedropper not supported', '#f43f5e');
+      return;
+    }
+    setColorPickerActive(true);
     try {
       const result = await new EyeDropperCtor().open();
       setPickedColor(result.sRGBHex);
-      await navigator.clipboard.writeText(result.sRGBHex);
-      setTimeout(() => setPickedColor(null), 2000);
+      const copied = await copyTextToClipboard(result.sRGBHex);
+      showToast(copied ? `${result.sRGBHex} Copied ✓` : `${result.sRGBHex} picked (copy failed)`, result.sRGBHex);
     } catch {
       // User cancelled eyedropper
+    } finally {
+      setColorPickerActive(false);
+      setTimeout(() => setPickedColor(null), 2000);
     }
+  };
+
+  const handleCaptureScreenshot = async () => {
+    if (!selectedElement || !context) return;
+    const ok = await captureElementScreenshot(selectedElement, context.tag);
+    showToast(ok ? 'PNG Saved to Downloads/UI-Context-Inspector ✓' : 'Screenshot Failed', ok ? '#34d399' : '#f43f5e');
   };
 
   useEffect(() => {
@@ -82,12 +108,55 @@ export function InspectorHUD() {
 
   useEffect(() => {
     setTweaks({});
+    const el = selectedElement;
+    if (el instanceof HTMLElement) {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const nodes: { node: Text; original: string }[] = [];
+      let n = walker.nextNode();
+      while (n && nodes.length < 8) {
+        if (n.textContent && n.textContent.trim().length > 0) {
+          nodes.push({ node: n as Text, original: n.textContent });
+        }
+        n = walker.nextNode();
+      }
+      editableTextNodesRef.current = nodes;
+      originalInlineRef.current = {
+        fontSize: el.style.fontSize,
+        padding: el.style.padding,
+        color: el.style.color,
+      };
+      const originalInline = originalInlineRef.current;
+      setLiveTexts(nodes.map((item) => item.original));
+
+      // Restore live edits when selection changes or the HUD unmounts.
+      return () => {
+        for (const item of nodes) {
+          try {
+            if (item.node.isConnected) item.node.textContent = item.original;
+          } catch {
+            // Ignore detached/read-only text nodes.
+          }
+        }
+        if (el.isConnected) {
+          el.style.fontSize = originalInline.fontSize;
+          el.style.padding = originalInline.padding;
+          el.style.color = originalInline.color;
+        }
+        if (editableTextNodesRef.current === nodes) {
+          editableTextNodesRef.current = [];
+        }
+      };
+    } else {
+      editableTextNodesRef.current = [];
+      originalInlineRef.current = { fontSize: '', padding: '', color: '' };
+      setLiveTexts([]);
+    }
   }, [selectedElement]);
 
   if (!isActive || isSnappingMode) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.target instanceof Element && e.target.closest('button, a, input')) {
+    if (e.target instanceof Element && e.target.closest('button, a, input, textarea')) {
       return;
     }
     dragOffset.current = {
@@ -111,6 +180,29 @@ export function InspectorHUD() {
   const handlePointerUp = () => {
     dragOffset.current = null;
   };
+
+  const handleResizePointerUp = () => {
+    resizeStart.current = null;
+  };
+
+  const handleResetDocument = () => {
+    if (annotations.length > 0 && !window.confirm('Clear all annotations on this page?')) return;
+    clearAnnotations();
+  };
+
+  const safeSourcePath = context?.filePath ? sanitizeFilePath(context.filePath) : undefined;
+  const safeLineNumber =
+    safeSourcePath && context?.lineNumber ? sanitizeLineNumber(context.lineNumber) : undefined;
+  const ideFsPath =
+    safeSourcePath && !/^(webpack|vite):\/\//i.test(safeSourcePath)
+      ? safeSourcePath.replace(/^file:\/\//i, '').replace(/\\/g, '/')
+      : null;
+  const ideHref = ideFsPath
+    ? (() => {
+        const absolutePath = ideFsPath.startsWith('/') ? ideFsPath : `/${ideFsPath}`;
+        return `${ideProtocol}://file${encodeURI(absolutePath)}${safeLineNumber ? `:${safeLineNumber}` : ''}`;
+      })()
+    : null;
 
   const exportMarkdown = context
     ? [
@@ -148,11 +240,10 @@ export function InspectorHUD() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         className="flex cursor-grab items-center justify-between border-b border-zinc-800 px-3 py-2 active:cursor-grabbing"
       >
         <div className="flex items-center gap-2 font-medium text-zinc-200">
-          <GripHorizontal className="h-4 w-4 text-zinc-500" />
-          <span></span>
           <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {getBreakpoint(viewportWidth)} · {viewportWidth}px
           </span>
@@ -163,6 +254,16 @@ export function InspectorHUD() {
           )}
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={toggleGrid}
+            title={showGrid ? 'Hide Responsive Column Grid' : 'Show Responsive Column Grid (12/8/4)'}
+            className={`rounded p-1 hover:bg-zinc-800 ${
+              showGrid ? 'bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-400/40' : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => void handleEyedropper()}
@@ -275,7 +376,7 @@ export function InspectorHUD() {
                     />
                     <button
                       type="button"
-                      onClick={clearAnnotations}
+                      onClick={handleResetDocument}
                       className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
                       title="Clear all annotations"
                     >
@@ -312,7 +413,9 @@ export function InspectorHUD() {
                       key={ann.id}
                       onClick={() => {
                         setActiveAnnotationId(ann.id);
-                        const el = ann.elementRef?.deref() ?? (ann.fallbackSelector ? document.querySelector(ann.fallbackSelector) : null);
+                        const el =
+                          ann.elementRef?.deref() ??
+                          (ann.fallbackSelector ? safeQuerySelector(ann.fallbackSelector) : null);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}
                       className={`cursor-pointer rounded-xl border p-2.5 transition ${
@@ -329,21 +432,57 @@ export function InspectorHUD() {
                           <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-zinc-300">
                             {ann.intent}
                           </span>
+                          {ann.priority && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                ann.priority === 'blocking'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : ann.priority === 'major'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-slate-600/45 text-slate-200'
+                              }`}
+                            >
+                              {ann.priority}
+                            </span>
+                          )}
                           <span className="truncate font-mono text-[11px] text-zinc-300">
                             {label}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeAnnotation(ann.id);
-                          }}
-                          className="rounded p-1 text-zinc-500 hover:bg-white/10 hover:text-rose-300"
-                          title="Delete note"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReselectAnnotationId(
+                                reselectAnnotationId === ann.id ? null : ann.id
+                              );
+                            }}
+                            className={`rounded p-1 transition ${
+                              reselectAnnotationId === ann.id
+                                ? 'bg-indigo-500/30 text-indigo-300'
+                                : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-200'
+                            }`}
+                            title={
+                              reselectAnnotationId === ann.id
+                                ? 'Click any element on page to rebind…'
+                                : 'Re-select element on page'
+                            }
+                          >
+                            <Crosshair className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeAnnotation(ann.id);
+                            }}
+                            className="rounded p-1 text-zinc-500 hover:bg-white/10 hover:text-rose-300"
+                            title="Delete note"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                       <textarea
                         value={ann.comment}
@@ -353,12 +492,70 @@ export function InspectorHUD() {
                         className="w-full resize-none rounded-lg border border-white/10 bg-black/30 p-1.5 text-[11px] text-zinc-100 focus:border-indigo-400 focus:outline-none"
                       />
                       {ann.screenshotDataUrl && (
-                        <div className="mt-1.5 overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                        <div className="group relative mt-1.5 overflow-hidden rounded-lg border border-white/10 bg-black/40">
                           <img
                             src={ann.screenshotDataUrl}
                             alt={`Annotation #${ann.index} snap`}
                             className="max-h-28 w-full object-contain"
                           />
+                          <div className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-90">
+                            <button
+                              type="button"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!ann.screenshotDataUrl) return;
+                                try {
+                                  const res = await fetch(ann.screenshotDataUrl);
+                                  const blob = await res.blob();
+                                  const ClipboardItemCtor = (
+                                    window as unknown as {
+                                      ClipboardItem?: typeof ClipboardItem;
+                                    }
+                                  ).ClipboardItem;
+                                  if (!navigator.clipboard?.write || !ClipboardItemCtor) {
+                                    throw new Error('Image clipboard not supported');
+                                  }
+                                  await navigator.clipboard.write([
+                                    new ClipboardItemCtor({ 'image/png': blob }),
+                                  ]);
+                                  setCopiedImageId(ann.id);
+                                  showToast('Image Copied ✓');
+                                  setTimeout(() => setCopiedImageId(null), 1500);
+                                } catch {
+                                  showToast('Could not copy image', '#f43f5e');
+                                }
+                              }}
+                              className="flex items-center gap-1 rounded-md border border-white/15 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] text-zinc-200 shadow hover:bg-zinc-800"
+                              title="Copy image to clipboard"
+                            >
+                              {copiedImageId === ann.id ? (
+                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-2.5 w-2.5" />
+                              )}
+                              <span>{copiedImageId === ann.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!ann.screenshotDataUrl) return;
+                                void downloadPngDataUrl(
+                                  ann.screenshotDataUrl,
+                                  `ui-context-snap-${ann.index}.png`
+                                ).then((ok) =>
+                                  showToast(
+                                    ok ? 'PNG Saved to Downloads/UI-Context-Inspector ✓' : 'Download Failed',
+                                    ok ? '#34d399' : '#f43f5e'
+                                  )
+                                );
+                              }}
+                              className="rounded-md border border-white/15 bg-zinc-950/90 p-1 text-zinc-200 shadow hover:bg-zinc-800"
+                              title="Download PNG"
+                            >
+                              <Download className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -455,11 +652,18 @@ export function InspectorHUD() {
                           onClick={() => {
                             const blob = new Blob([svg.markup], { type: 'image/svg+xml' });
                             const url = URL.createObjectURL(blob);
+                            const safeId =
+                              (svg.id || 'asset')
+                                .replace(/[^a-zA-Z0-9._-]/g, '-')
+                                .slice(0, 80) || 'asset';
                             const a = document.createElement('a');
                             a.href = url;
-                            a.download = `${svg.id}.svg`;
+                            a.download = `${safeId}.svg`;
+                            a.rel = 'noopener';
+                            (document.body ?? document.documentElement).appendChild(a);
                             a.click();
-                            URL.revokeObjectURL(url);
+                            a.remove();
+                            setTimeout(() => URL.revokeObjectURL(url), 1000);
                           }}
                           className="inline-flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-200 hover:bg-zinc-700"
                         >
@@ -549,7 +753,7 @@ export function InspectorHUD() {
                 {context.id && <span className="text-amber-300">#{context.id}</span>}
               </div>
               <span className="tabular-nums text-[11px] text-zinc-400">
-                {context.width}×{context.height}
+                Width × Height: {context.width}×{context.height}px
               </span>
             </div>
 
@@ -559,50 +763,7 @@ export function InspectorHUD() {
               </div>
             )}
 
-            {(context.componentName || context.filePath) && (
-              <div className="flex items-center justify-between gap-2 rounded-md bg-violet-500/10 px-2 py-1.5 ring-1 ring-violet-400/20">
-                <div className="min-w-0">
-                  {context.componentName && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded bg-violet-500/20 px-1 py-0.2 text-[9px] font-semibold uppercase text-violet-300">
-                        {context.framework}
-                      </span>
-                      <span className="truncate font-mono text-xs font-medium text-violet-200">
-                        {context.componentName}
-                      </span>
-                    </div>
-                  )}
-                  {context.filePath && (
-                    <div className="truncate font-mono text-[10px] text-zinc-400">
-                      {context.filePath}
-                      {context.lineNumber ? `:${context.lineNumber}` : ''}
-                    </div>
-                  )}
-                </div>
-                {context.filePath && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <select
-                      value={ideProtocol}
-                      onChange={(e) => setIdeProtocol(e.target.value as IdeProtocol)}
-                      title="IDE Protocol"
-                      className="rounded bg-zinc-900 px-1 py-0.5 text-[10px] text-zinc-300 ring-1 ring-zinc-700 focus:outline-none"
-                    >
-                      <option value="vscode">VS Code</option>
-                      <option value="cursor">Cursor</option>
-                      <option value="windsurf">Windsurf</option>
-                      <option value="zed">Zed</option>
-                    </select>
-                    <a
-                      href={`${ideProtocol}://file/${context.filePath}${context.lineNumber ? `:${context.lineNumber}` : ''}`}
-                      title={`Open in ${ideProtocol}`}
-                      className="rounded p-1 text-violet-300 hover:bg-violet-500/20"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                )}
-              </div>
-            )}
+
 
             {context.classes.length > 0 && (
               <div className="flex flex-wrap gap-1">
@@ -701,45 +862,6 @@ export function InspectorHUD() {
               </div>
             )}
 
-            {pinnedContexts.length > 0 && (
-              <div className="rounded-md bg-zinc-900/80 p-2 ring-1 ring-zinc-800">
-                <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                  <span>Pinned ({pinnedContexts.length}/2)</span>
-                  <button
-                    type="button"
-                    onClick={clearPinned}
-                    className="text-zinc-400 hover:text-zinc-200"
-                  >
-                    Clear
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  {pinnedContexts.map((p, i) => (
-                    <div key={i} className="rounded bg-zinc-950/70 p-1.5 font-mono">
-                      <div className="truncate text-indigo-300">&lt;{p.tag}&gt;</div>
-                      <div className="tabular-nums text-zinc-400">
-                        {p.fontSize} · {p.width}×{p.height}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {pinnedContexts.length === 2 && (
-                  <div className="mt-1.5 space-y-0.5 border-t border-zinc-800 pt-1.5 font-mono text-[10px]">
-                    {diffElementStyles(pinnedContexts[0], pinnedContexts[1])
-                      .slice(0, 4)
-                      .map((d) => (
-                        <div key={d.property} className="flex justify-between gap-2 truncate">
-                          <span className="text-zinc-500">{d.property}:</span>
-                          <span className="truncate text-amber-300">
-                            {d.first} → {d.second}
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )}
-
             {context.layoutWarnings.length > 0 && (
               <div className="space-y-1 rounded-md bg-amber-500/10 p-2 ring-1 ring-amber-400/25">
                 {context.layoutWarnings.map((w) => (
@@ -775,6 +897,56 @@ export function InspectorHUD() {
               </div>
             )}
 
+            {isLocked && selectedElement instanceof HTMLElement && liveTexts.length > 0 && !showTweaker && (
+              <div className="space-y-1.5 rounded-md bg-zinc-900/90 p-2 ring-1 ring-indigo-500/30">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-indigo-300">
+                  <span>Live Text ({liveTexts.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      editableTextNodesRef.current.forEach((item) => {
+                        item.node.textContent = item.original;
+                      });
+                      setLiveTexts(editableTextNodesRef.current.map((item) => item.original));
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                </div>
+                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+                  {liveTexts.map((txt, idx) => (
+                    <textarea
+                      key={idx}
+                      ref={(el) => {
+                        if (el) {
+                          el.style.height = 'auto';
+                          el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+                        }
+                      }}
+                      rows={liveTexts.length === 1 ? 2 : 1}
+                      value={txt}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onKeyUp={(e) => e.stopPropagation()}
+                      onKeyPress={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const el = e.currentTarget;
+                        el.style.height = 'auto';
+                        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+                        setLiveTexts((prev) => prev.map((t, i) => (i === idx ? val : t)));
+                        const target = editableTextNodesRef.current[idx];
+                        if (target) target.node.textContent = val;
+                      }}
+                      placeholder={`Text #${idx + 1}...`}
+                      className="min-h-[38px] max-h-[160px] w-full resize-none overflow-y-auto rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] leading-relaxed text-zinc-100 ring-1 ring-zinc-700 transition focus:outline-none focus:ring-indigo-400"
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
             {showTweaker && selectedElement instanceof HTMLElement && (
               <div className="space-y-1.5 rounded-md bg-zinc-900/90 p-2 ring-1 ring-indigo-500/30">
                 <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-indigo-300">
@@ -783,10 +955,14 @@ export function InspectorHUD() {
                     <button
                       type="button"
                       onClick={() => {
-                        selectedElement.style.fontSize = '';
-                        selectedElement.style.padding = '';
-                        selectedElement.style.color = '';
+                        selectedElement.style.fontSize = originalInlineRef.current.fontSize;
+                        selectedElement.style.padding = originalInlineRef.current.padding;
+                        selectedElement.style.color = originalInlineRef.current.color;
                         setTweaks({});
+                        editableTextNodesRef.current.forEach((item) => {
+                          if (item.node.isConnected) item.node.textContent = item.original;
+                        });
+                        setLiveTexts(editableTextNodesRef.current.map((item) => item.original));
                       }}
                       title="Reset inline styles"
                       className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
@@ -860,9 +1036,84 @@ export function InspectorHUD() {
                     </div>
                   </label>
                 </div>
+                {liveTexts.length > 0 && (
+                  <div className="space-y-1 pt-0.5">
+                    <span className="block text-[10px] text-zinc-400">Live Text ({liveTexts.length})</span>
+                    <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                      {liveTexts.map((txt, idx) => (
+                        <textarea
+                          key={idx}
+                          rows={liveTexts.length === 1 ? 2 : 1}
+                          value={txt}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          onKeyUp={(e) => e.stopPropagation()}
+                          onKeyPress={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setLiveTexts((prev) => prev.map((t, i) => (i === idx ? val : t)));
+                            const target = editableTextNodesRef.current[idx];
+                            if (target) target.node.textContent = val;
+                          }}
+                          placeholder={`Text #${idx + 1}...`}
+                          className="w-full resize-none rounded bg-zinc-950 px-2 py-1 text-[11px] leading-snug text-zinc-100 ring-1 ring-zinc-700 transition focus:outline-none focus:ring-indigo-400"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
+            {(context.filePath || isMeaningfulComponentName(context.componentName)) && (
+              <div className="space-y-1.5 rounded-md bg-violet-500/10 p-2 ring-1 ring-violet-400/20">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-violet-300">
+                    Component Source
+                  </span>
+                  {context.framework && (
+                    <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-violet-200">
+                      {context.framework}
+                    </span>
+                  )}
+                </div>
+                {context.componentName && (
+                  <div className="truncate font-mono text-xs font-medium text-violet-100">
+                    {context.componentName}
+                  </div>
+                )}
+                {context.filePath && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="truncate font-mono text-[10px] text-zinc-400" title={context.filePath}>
+                      {safeSourcePath ?? context.filePath}
+                      {safeLineNumber ? `:${safeLineNumber}` : ''}
+                    </span>
+                    {ideHref && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <select
+                          value={ideProtocol}
+                          onChange={(e) => setIdeProtocol(e.target.value as IdeProtocol)}
+                          title="Choose code editor"
+                          className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300 ring-1 ring-zinc-700 focus:outline-none"
+                        >
+                          <option value="vscode">VS Code</option>
+                          <option value="cursor">Cursor</option>
+                          <option value="windsurf">Windsurf</option>
+                          <option value="zed">Zed</option>
+                        </select>
+                        <a
+                          href={ideHref}
+                          title={`Open file in ${ideProtocol}`}
+                          className="inline-flex items-center gap-1 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/30"
+                        >
+                          <span>Open</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {context.props && (
               <div className="rounded-md bg-zinc-900/70 p-2 ring-1 ring-zinc-800">
                 <div className="mb-1 text-[10px] uppercase tracking-wider text-violet-300">
@@ -897,6 +1148,15 @@ export function InspectorHUD() {
                 />
                 <CopyButton text={toTailwindClasses(context)} label="Tailwind" />
                 <CopyButton text={exportMarkdown} />
+                <button
+                  type="button"
+                  onClick={() => void handleCaptureScreenshot()}
+                  title="Capture cropped PNG of selected element"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-300 ring-1 ring-indigo-400/30 transition hover:bg-indigo-500/30 active:scale-[0.98]"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>PNG</span>
+                </button>
               </div>
               <div className="text-center text-[10px] text-zinc-500">
                 {isLocked ? 'Locked · ↑/↓ tree · Alt measure · Esc unlock' : 'Click element to lock · Hover to inspect'}
@@ -918,9 +1178,8 @@ export function InspectorHUD() {
           const maxW = Math.min(720, window.innerWidth - 24);
           setHudWidth(Math.min(maxW, Math.max(340, resizeStart.current.width + delta)));
         }}
-        onPointerUp={() => {
-          resizeStart.current = null;
-        }}
+        onPointerUp={handleResizePointerUp}
+        onPointerCancel={handleResizePointerUp}
         title="Drag to resize width"
         className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-ew-resize opacity-40 hover:opacity-90"
         style={{

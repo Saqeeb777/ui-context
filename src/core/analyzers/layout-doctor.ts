@@ -12,13 +12,18 @@ export function diagnoseLayout(el: Element): LayoutWarning[] {
   const style = window.getComputedStyle(el);
   const rect = el.getBoundingClientRect();
 
-  // 1. z-index without positioning
+  // 1. z-index without positioning (flex/grid items are an exception: z-index applies to them).
   if (style.zIndex !== 'auto' && style.position === 'static') {
-    warnings.push({
-      id: 'z-index-static',
-      title: 'z-index has no effect',
-      detail: 'Element has position: static. Set relative, absolute, fixed, or sticky.',
-    });
+    const parent = el.parentElement;
+    const parentDisplay = parent ? window.getComputedStyle(parent).display : '';
+    const isFlexOrGridItem = parentDisplay.includes('flex') || parentDisplay.includes('grid');
+    if (!isFlexOrGridItem) {
+      warnings.push({
+        id: 'z-index-static',
+        title: 'z-index has no effect',
+        detail: 'Element has position: static. Set relative, absolute, fixed, or sticky.',
+      });
+    }
   }
 
   // 2. position: sticky blocked by ancestor overflow
@@ -26,7 +31,8 @@ export function diagnoseLayout(el: Element): LayoutWarning[] {
     let parent = el.parentElement;
     while (parent && parent !== document.documentElement) {
       const pStyle = window.getComputedStyle(parent);
-      if (/(hidden|clip)/.test(pStyle.overflow + pStyle.overflowY + pStyle.overflowX)) {
+      const overflowValues = `${pStyle.overflow} ${pStyle.overflowX} ${pStyle.overflowY}`;
+      if (/(hidden|clip)/.test(overflowValues)) {
         warnings.push({
           id: 'sticky-overflow',
           title: 'sticky may be blocked',

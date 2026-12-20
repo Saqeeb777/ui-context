@@ -22,7 +22,8 @@ export function inspectAsset(el: Element): AssetInfo | undefined {
     return {
       kind: 'svg',
       viewBox: el.getAttribute('viewBox'),
-      svgCode: el.outerHTML,
+      // Cap markup so oversized SVG assets don't bloat store state/persistence.
+      svgCode: el.outerHTML.slice(0, 200_000),
     };
   }
   return undefined;

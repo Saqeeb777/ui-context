@@ -1,22 +1,60 @@
 /**
- * Converts an rgb/rgba CSS string into a compact hex string when opaque.
+ * Converts an rgb/rgba CSS string into a compact hex string when opaque,
+ * or valid rgba() when translucent.
  */
 export function formatColor(cssColor: string): string {
-  const match = cssColor.match(
-    /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i
+  const trimmed = cssColor.trim();
+  if (!trimmed) return cssColor;
+
+  // Classic comma syntax: rgb(255, 0, 0) / rgba(255, 0, 0, 0.5)
+  let match = trimmed.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+%?))?\s*\)$/i
   );
-  if (!match) return cssColor;
+  if (match) {
+    const r = clampChannel(Number(match[1]));
+    const g = clampChannel(Number(match[2]));
+    const b = clampChannel(Number(match[3]));
+    const a = parseAlpha(match[4]);
+    return formatRgba(r, g, b, a);
+  }
 
-  const r = Number(match[1]);
-  const g = Number(match[2]);
-  const b = Number(match[3]);
-  const a = match[4] !== undefined ? Number(match[4]) : 1;
+  // Modern space syntax: rgb(255 0 0 / 50%)
+  match = trimmed.match(
+    /^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i
+  );
+  if (match) {
+    const r = clampChannel(Number(match[1]));
+    const g = clampChannel(Number(match[2]));
+    const b = clampChannel(Number(match[3]));
+    const a = parseAlpha(match[4]);
+    return formatRgba(r, g, b, a);
+  }
 
+  return cssColor;
+}
+
+function clampChannel(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(255, Math.max(0, Math.round(n)));
+}
+
+function parseAlpha(raw?: string): number {
+  if (raw === undefined) return 1;
+  if (raw.endsWith('%')) {
+    const pct = Number(raw.slice(0, -1));
+    return Number.isFinite(pct) ? Math.min(1, Math.max(0, pct / 100)) : 1;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+}
+
+function formatRgba(r: number, g: number, b: number, a: number): string {
   if (a === 0) return 'transparent';
-
   const toHex = (n: number) => n.toString(16).padStart(2, '0');
   const hex = `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-  return a < 1 ? `${hex} (${Math.round(a * 100)}%)` : hex;
+  if (a >= 1) return hex;
+  const alpha = Math.round(a * 1000) / 1000;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /**
@@ -80,6 +118,7 @@ export function formatAnnotationsPrompt(
       annotations: annotations.map((ann) => ({
         index: ann.index,
         intent: ann.intent,
+        priority: ann.priority ?? null,
         comment: ann.comment,
         component: ann.context.componentName ?? null,
         filePath: ann.context.filePath ?? null,
@@ -94,8 +133,11 @@ export function formatAnnotationsPrompt(
   if (format === 'concise') {
     const items = annotations.map((ann) => {
       const label = getElementLabel(ann);
-      const loc = ann.context.filePath ? ` (${ann.context.filePath}${ann.context.lineNumber ? `:${ann.context.lineNumber}` : ''})` : '';
-      return `${ann.index}. [${ann.intent.toUpperCase()}] \`${label}\`${loc}: ${ann.comment}`;
+      const loc = ann.context.filePath
+        ? ` (${ann.context.filePath}${ann.context.lineNumber ? `:${ann.context.lineNumber}` : ''})`
+        : '';
+      const priority = ann.priority ? ` (${ann.priority.toUpperCase()})` : '';
+      return `${ann.index}. [${ann.intent.toUpperCase()}]${priority} \`${label}\`${loc}: ${ann.comment}`;
     });
     return `UI Review (${pageUrl}):\n\n${items.join('\n')}`;
   }
