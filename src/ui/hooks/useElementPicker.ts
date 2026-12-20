@@ -156,6 +156,14 @@ export function useElementPicker(): void {
         return;
       }
 
+      if (isLocked && state.selectedElement !== target) {
+        const rect = target.getBoundingClientRect();
+        const context = analyzeElement(target);
+        setHovered(rect, context, target);
+        requestMetadata(target, e.clientX, e.clientY);
+        return;
+      }
+
       setLocked(!isLocked);
     };
 
