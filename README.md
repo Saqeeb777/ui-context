@@ -1,70 +1,252 @@
 # UI Context Inspector
 
-A modern, zero-DevTools **Manifest V3 browser extension** for frontend developers to inspect DOM elements, typography, layout, React/Vue components, source file locations, accessibility contrast, and design tokens—all from a sleek, resizable floating HUD.
+A **zero-DevTools, local-first Manifest V3 browser extension** for frontend developers. Hover any element on a page to inspect its DOM, typography, layout, accessibility, design tokens, and React/Vue component source — then export structured context for AI coding agents or capture a clean screenshot.
+
+Built with **TypeScript, React 19, Tailwind CSS v4, Zustand, and Vite**, and packaged as a Chrome/Edge extension. The repository also contains the marketing and download website under [`website/`](website/).
 
 ---
 
-## Key Features
+## Table of Contents
 
-### Inspect Tab
-- **Hover & Lock (`Click` / `Esc`):** Hover any element to inspect; click to lock it so you can interact with the HUD, tweak styles, or walk the DOM tree (`↑` / `↓`).
-- **Component & Source Mapping:** Detects **React** (`__reactFiber$`, `_debugSource`, `memoizedProps`) and **Vue** (`__vueParentComponent`, `__file`) components and links directly to your IDE (`vscode://`, `cursor://`, `windsurf://`, `zed://`).
-- **Typography & Colors:** Displays tag, ID, classes, dimensions, `font-family`, `px`/`rem` font size, weight, text/background colors, and matched `:root` CSS custom properties (`var(--...)`).
-- **Smart Selector & Layout Doctor:** Generates resilient selectors (`data-testid`, `#id`, `getByRole`, or minimal CSS path) and flags `z-index` static traps, `sticky` overflow blockers, and horizontal overflow.
-- **WCAG 2.1 Contrast & a11y Audit:** Computes effective background luminance, `AA` / `AAA` / `Fail` badges, and missing `alt` / `aria-label` warnings.
-- **Live Style Tweaker:** Edit `Font Size`, `Padding`, and `Text Color` (with native color picker) live on the page, **Reset** inline edits, or copy the CSS diff.
-- **One-Click Exports:** Copy **CSS**, **Tailwind** utility classes, or **Markdown** context, or use the **PNG** button to capture the selected element (extension UI hidden) and save it to `Downloads/UI-Context-Inspector/`.
-
-### Box & Layout Tab
-- **Visual Box-Model Diagram:** Interactive Margin → Border → Padding → Content diagram with exact pixel values.
-- **Flex/Grid & Motion:** Displays `display`, `position`, `z-index`, `overflow`, `flex-direction`, `gap`, `justify-content` / `align-items`, `border-radius`, `transition`, and `animation`.
-
-### Page Audit Tab
-- **One-Click Page Scan:** Reports total DOM nodes, all unique `font-family` and `font-size` values, color swatches, loaded `@font-face` rules, and downloadable `.svg` assets.
-
-### Viewport & Overlay Tools
-- **Live Breakpoint Badge:** Shows the current Tailwind breakpoint (`xs`–`2xl`) and viewport width.
-- **Responsive Column Grid:** Toggleable 12 / 8 / 4 column grid overlay.
-- **Figma-Style Alt-Measure:** Hold `Alt` while locked on an element to draw distance redlines to its parent container.
-- **Native Eyedropper:** Pick any pixel color from the screen and copy its hex value.
+- [Why UI Context Inspector?](#why-ui-context-inspector)
+- [Features](#features)
+- [Installation](#installation)
+- [Usage & Shortcuts](#usage--shortcuts)
+- [Permissions & Privacy](#permissions--privacy)
+- [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
+- [Development](#development)
+- [Packaging & Release](#packaging--release)
+- [Documentation](#documentation)
+- [Security](#security)
+- [Contributing](#contributing)
+- [License](#license)
 
 ---
 
-## Installation (Chrome / Edge)
+## Why UI Context Inspector?
 
-1. Clone and build:
-   ```bash
-   npm install
-   npm run build
-   ```
-2. Open `chrome://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the `dist/` folder.
-4. Press `Alt+I` (or click the extension icon) on any webpage.
+Describing a UI bug in words is slow. UI Context Inspector lets you point at an element and immediately see everything a developer or AI agent needs:
+
+- Its selector, dimensions, spacing, typography, and computed layout.
+- Its effective contrast and accessibility warnings.
+- Its React/Vue component name, props, and source file/line, with a one-click IDE link.
+- Its Tailwind utility equivalents and matching CSS custom properties.
+- Cropped PNG screenshots and numbered review notes that can be exported as Markdown/JSON prompts.
+
+Everything stays on your machine. There are no accounts, no analytics, and no external API calls.
 
 ---
 
-## Keyboard Shortcuts
+## Features
 
-| Shortcut | Action |
+### Inspect
+- Click-to-lock hover picking with `↑` / `↓` parent/child navigation.
+- Smart CSS selectors with `data-testid`, `#id`, ARIA role, and safe fallback paths.
+- React and Vue component detection through a dedicated `MAIN`-world bridge.
+- IDE deep links for VS Code, Cursor, Windsurf, and Zed.
+- Typography, colors, spacing, dimensions, CSS tokens, and Tailwind class mapping.
+- WCAG 2.1 contrast calculation plus missing `alt` / `aria-label` warnings.
+- Layout Doctor warnings: static `z-index`, sticky/overflow traps, horizontal overflow.
+- Live style tweaker (`font-size`, `padding`, `color`) with reset.
+- One-click CSS, Tailwind, and Markdown exports.
+
+### Layout
+- Visual box-model diagram with exact margin, border, and padding values.
+- Computed display, position, flex/grid properties, overflow, radius, transitions, and animations.
+
+### Page Audit
+- Scans up to 1,500 DOM nodes for fonts, font sizes, colors, loaded `@font-face` rules, and SVG assets.
+
+### Review & Annotations
+- Shift+Click or Annotate Mode to attach numbered notes with intent and priority.
+- Snap Region tool for clean cropped region screenshots copied to the clipboard.
+- Editable review list with element re-binding, per-note PNG copy/download, and prompt export (`agent`, `concise`, `json`).
+- Annotations persist per URL in `chrome.storage.local` and reload on SPA route changes.
+
+### Overlay Tools & Capture
+- Live Tailwind breakpoint badge and viewport width.
+- Toggleable responsive 12 / 8 / 4 column grid overlay.
+- Figma-style `Alt` distance redlines to the parent element.
+- Native eyedropper for picking and copying pixel colors.
+- Camera button captures **only the selected element** (extension UI hidden) and saves the PNG to `Downloads/UI-Context-Inspector/`.
+
+### Website
+- Static marketing and download site in [`website/`](website/) built with Vite + React.
+- Hardened ZIP packaging script that produces the downloadable extension archive and rejects source maps, hidden files, symlinks, and secret-looking files.
+
+---
+
+## Installation
+
+### Prerequisites
+
+- **Node.js 18+** and npm
+- **Chrome, Edge, Brave, or another Chromium browser** (Manifest V3, Chrome 111+)
+- Git
+
+### Option A — Download the packaged ZIP
+
+1. Download [`website/public/downloads/ui-context-inspector-v0.1.0.zip`](website/public/downloads/ui-context-inspector-v0.1.0.zip).
+2. Extract it to a folder on your machine.
+3. Open `chrome://extensions` and enable **Developer mode**.
+4. Click **Load unpacked** and select the extracted folder.
+
+### Option B — Build from source
+
+```bash
+git clone https://github.com/Saqeeb777/ui-context.git
+cd ui-context
+npm ci
+npm run build
+```
+
+Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the generated `dist/` folder.
+
+Press `Alt+I` or click the extension toolbar icon on any webpage to toggle the inspector.
+
+---
+
+## Usage & Shortcuts
+
+| Action | Shortcut / Control |
 | :--- | :--- |
-| `Alt + I` | Toggle UI Context Inspector |
-| `Click` | Lock / Unlock hovered element |
-| `↑` / `↓` | Walk to parent / first child (when locked) |
-| `Alt` (hold) | Show Figma-style distance redlines (when locked) |
-| `Esc` | Unlock element, or close inspector |
+| Toggle inspector | `Alt + I` or toolbar icon |
+| Lock / unlock hovered element | Click |
+| Walk to parent / first child | `↑` / `↓` while locked |
+| Show distance redlines | Hold `Alt` while locked |
+| Attach a review note | `Shift + Click` or Annotate Mode |
+| Cancel / unlock / close | `Esc` |
+| Capture selected element as PNG | Camera button in the HUD |
+| Capture a region screenshot | Snap Region tool |
+| Toggle column grid | Grid button in the HUD |
+| Pick a pixel color | Pipette button in the HUD |
+
+A typical workflow:
+
+1. Toggle the inspector and hover an element.
+2. Click to lock it and inspect the **Inspect**, **Layout**, and **Audit** tabs.
+3. Copy CSS / Tailwind / Markdown, or open the source file in your IDE.
+4. For review work, press `Shift + Click` to add notes and snap screenshots.
+5. Export the generated prompt from the **Review** tab.
+
+---
+
+## Permissions & Privacy
+
+| Permission | Why it is needed |
+| :--- | :--- |
+| `activeTab` | Toggle the inspector on the active tab and capture screenshots after user action. |
+| `storage`, `unlimitedStorage` | Persist annotations, screenshots, and IDE preference locally. |
+| `downloads` | Save PNG files into `Downloads/UI-Context-Inspector/`. |
+
+- **No host permissions** are requested.
+- **No telemetry, analytics, tracking, or remote code.**
+- **No network requests** are made by the extension.
+- Page metadata is sanitized before reaching the UI/store.
+- See [`docs/PRIVACY.md`](docs/PRIVACY.md) and [`docs/SECURITY.md`](docs/SECURITY.md) for details.
+
+---
+
+## Tech Stack
+
+- **Extension:** TypeScript, React 19, Zustand, Tailwind CSS v4, Vite 6, `@crxjs/vite-plugin`, `javascript-obfuscator`
+- **Website:** React 19, Vite 6, Tailwind CSS v4
+- **Platform:** Chrome Manifest V3 (service worker + content scripts + `MAIN` world bridge)
+
+---
+
+## Project Structure
+
+```text
+.
+├── src/                       # Extension source
+│   ├── background/            # Service worker (toggle, commands, capture, downloads)
+│   ├── content/               # Shadow DOM mount, route watcher, MAIN-world bridge
+│   ├── core/
+│   │   ├── adapters/          # React, Vue, and DOM metadata adapters
+│   │   ├── analyzers/         # Typography, layout, a11y, selectors, tokens, page audit
+│   │   └── exporters/         # Tailwind utility mapper
+│   ├── store/                 # Zustand state and annotation persistence
+│   ├── ui/                    # HUD, overlays, components, hooks, scoped styles
+│   ├── utils/                 # DOM, formatting, metadata sanitization, screenshots
+│   └── manifest.json          # Manifest V3 configuration
+├── public/icons/              # Extension icons
+├── docs/                      # Architecture, feature, development, security docs
+├── website/                   # Marketing/download site + ZIP packaging
+├── dist/                      # Generated extension build (ignored by git)
+├── vite.config.ts
+├── package.json
+└── LICENSE
+```
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the runtime data flow and module responsibilities.
 
 ---
 
 ## Development
 
 ```bash
-npm run dev        # Start Vite dev server
-npm run typecheck  # Run strict TypeScript check (tsc --noEmit)
-npm run build      # Typecheck + build Manifest V3 bundle into dist/
+npm install          # Install dependencies
+npm run dev          # Vite dev server for the extension
+npm run typecheck    # Strict TypeScript check
+npm run build        # Typecheck + build + obfuscate into dist/
+```
+
+Build and preview the website:
+
+```bash
+cd website
+npm install
+npm run dev
+npm run build
+```
+
+After changing extension code, reload the unpacked extension from `chrome://extensions` and refresh the target page.
+
+---
+
+## Packaging & Release
+
+The packaging script rebuilds the extension, validates `dist/`, creates the downloadable ZIP, and updates the website's public and built download copies:
+
+```bash
+bash website/scripts/package-extension.sh
+```
+
+It refuses to package symlinks, hidden files, source maps, source files, or secret-looking files, verifies archive integrity and safe entry paths, and prints the ZIP's SHA-256 hash.
+
+For a full website build:
+
+```bash
+cd website && npm run build
 ```
 
 ---
 
 ## Documentation
-- [Architecture & Data Flow](docs/ARCHITECTURE.md)
-- [Feature Reference](docs/FEATURES.md)
+
+- [Architecture & Data Flow](docs/ARCHITECTURE.md) — runtime contexts, bridge, state, screenshot pipeline, module map.
+- [Feature Reference](docs/FEATURES.md) — every tab, tool, export format, and shortcut.
+- [Development Guide](docs/DEVELOPMENT.md) — setup, scripts, conventions, adding features, troubleshooting.
+- [Security Policy](docs/SECURITY.md) — threat model, permission model, sanitization, reporting vulnerabilities.
+- [Privacy Policy](docs/PRIVACY.md) — what data is stored locally and what the website loads.
+- [Contributing Guide](docs/CONTRIBUTING.md) — how to report issues, propose changes, and open pull requests.
+
+---
+
+## Security
+
+UI Context Inspector is designed to be local-only and minimal-permission. If you find a security issue, please report it privately as described in [`docs/SECURITY.md`](docs/SECURITY.md) rather than opening a public issue.
+
+---
+
+## Contributing
+
+Contributions are welcome. Please read [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) before opening an issue or pull request.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
