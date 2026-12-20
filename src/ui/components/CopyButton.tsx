@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import { copyTextToClipboard } from '@/utils/dom';
 
@@ -9,11 +9,22 @@ interface CopyButtonProps {
 
 export function CopyButton({ text, label = 'Copy Context' }: CopyButtonProps) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(text);
     setStatus(ok ? 'copied' : 'failed');
-    setTimeout(() => setStatus('idle'), 1500);
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setStatus('idle');
+    }, 1500);
   };
 
   return (

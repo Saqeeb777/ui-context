@@ -94,7 +94,7 @@ export function useElementPicker(): void {
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (isLocked) return;
+      if (isLocked || useInspectorStore.getState().isSelectPaused) return;
       if (isExtensionElement(e.target)) return;
       if (!(e.target instanceof Element)) return;
 
@@ -124,7 +124,7 @@ export function useElementPicker(): void {
       if (!(e.target instanceof Element)) return;
 
       const state = useInspectorStore.getState();
-      if (state.isSnappingMode || state.isColorPickerActive) return;
+      if (state.isSnappingMode || state.isColorPickerActive || state.isSelectPaused) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -169,6 +169,18 @@ export function useElementPicker(): void {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (e.altKey && (e.key === 'p' || e.key === 'P')) {
+        const active = getDeepActiveElement();
+        if (active && isEditableElement(active)) return;
+        e.preventDefault();
+        const state = useInspectorStore.getState();
+        const next = !state.isSelectPaused;
+        state.setSelectPaused(next);
+        if (next && state.isLocked) {
+          state.setLocked(false);
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         // Let inputs/textareas inside the HUD handle their own Escape.
         const active = getDeepActiveElement();
@@ -191,7 +203,7 @@ export function useElementPicker(): void {
         return;
       }
 
-      if (!isLocked || isExtensionElement(e.target)) return;
+      if (!isLocked || isExtensionElement(e.target) || isEditableElement(getDeepActiveElement())) return;
       const current = useInspectorStore.getState().selectedElement;
       if (!current) return;
 

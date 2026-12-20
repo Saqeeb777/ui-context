@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, Copy, Crosshair, Download, ExternalLink, LayoutGrid, Lock, MessageSquarePlus, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, Camera, Check, Copy, Crosshair, Download, ExternalLink, Eye, EyeOff, LayoutGrid, Lock, MessageSquarePlus, MousePointer2, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
 import { useInspectorStore, type IdeProtocol } from '@/store/inspector-store';
 import { clampToViewport, copyTextToClipboard, safeQuerySelector } from '@/utils/dom';
 import { sanitizeFilePath, sanitizeLineNumber } from '@/utils/metadata';
@@ -7,6 +7,7 @@ import { formatAnnotationsPrompt, formatPxWithRem, isMeaningfulComponentName, ty
 import { CopyButton } from '@/ui/components/CopyButton';
 import { BoxModelDiagram } from '@/ui/components/BoxModelDiagram';
 import { runPageAudit, type PageAuditResult } from '@/core/analyzers/page-audit';
+import { buildCodeLocator } from '@/core/analyzers/code-locator';
 import { toTailwindClasses } from '@/core/exporters/tailwind-mapper';
 import { captureElementScreenshot, downloadPngDataUrl } from '@/utils/screenshot';
 
@@ -49,6 +50,8 @@ export function InspectorHUD() {
   const [promptFormat, setPromptFormat] = useState<PromptFormat>('agent');
   const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
   const setColorPickerActive = useInspectorStore((s) => s.setColorPickerActive);
+  const isSelectPaused = useInspectorStore((s) => s.isSelectPaused);
+  const setSelectPaused = useInspectorStore((s) => s.setSelectPaused);
   const showGrid = useInspectorStore((s) => s.showGrid);
   const toggleGrid = useInspectorStore((s) => s.toggleGrid);
   const showToast = useInspectorStore((s) => s.showToast);
@@ -63,6 +66,7 @@ export function InspectorHUD() {
   });
   const [hudWidth, setHudWidth] = useState(DEFAULT_HUD_WIDTH);
   const [showTweaker, setShowTweaker] = useState(false);
+  const [isHudHidden, setIsHudHidden] = useState(false);
   const [tweaks, setTweaks] = useState<{ fontSize?: string; padding?: string; color?: string }>({});
   const [liveTexts, setLiveTexts] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<HudTab>('inspect');
@@ -98,13 +102,17 @@ export function InspectorHUD() {
 
   useEffect(() => {
     const onResize = () => {
+      const { hudPosition: pos, setHudPosition: updatePos } = useInspectorStore.getState();
       setViewportWidth(window.innerWidth);
-      setHudWidth((w) => Math.min(w, Math.max(320, window.innerWidth - 24)));
-      setHudPosition(clampToViewport(hudPosition.x, hudPosition.y, Math.min(hudWidth, window.innerWidth - 24), HUD_HEIGHT));
+      setHudWidth((w) => {
+        const nextW = Math.min(w, Math.max(320, window.innerWidth - 24));
+        updatePos(clampToViewport(pos.x, pos.y, nextW, HUD_HEIGHT));
+        return nextW;
+      });
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [hudPosition.x, hudPosition.y, hudWidth, setHudPosition]);
+  }, []);
 
   useEffect(() => {
     setTweaks({});
@@ -154,6 +162,65 @@ export function InspectorHUD() {
   }, [selectedElement]);
 
   if (!isActive || isSnappingMode) return null;
+
+  if (isHudHidden) {
+    return (
+      <div
+        onPointerDown={(e) => {
+          dragOffset.current = {
+            x: e.clientX - hudPosition.x,
+            y: e.clientY - hudPosition.y,
+          };
+          e.currentTarget.dataset.moved = 'false';
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!dragOffset.current) return;
+          const nextX = e.clientX - dragOffset.current.x;
+          const nextY = e.clientY - dragOffset.current.y;
+          if (Math.hypot(nextX - hudPosition.x, nextY - hudPosition.y) > 4) {
+            e.currentTarget.dataset.moved = 'true';
+          }
+          const next = clampToViewport(nextX, nextY, 130, 36);
+          setHudPosition(next);
+        }}
+        onPointerUp={(e) => {
+          const moved = e.currentTarget.dataset.moved === 'true';
+          dragOffset.current = null;
+          if (!moved) {
+            setHudPosition(
+              clampToViewport(
+                hudPosition.x,
+                hudPosition.y,
+                Math.min(hudWidth, window.innerWidth - 24),
+                HUD_HEIGHT
+              )
+            );
+            setIsHudHidden(false);
+          }
+        }}
+        onPointerCancel={() => {
+          dragOffset.current = null;
+        }}
+        style={{
+          transform: `translate3d(${hudPosition.x}px, ${hudPosition.y}px, 0)`,
+        }}
+        className="pointer-events-auto fixed left-0 top-0 z-[2147483647] flex cursor-grab select-none items-center gap-2 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1.5 font-sans text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md transition-colors hover:border-indigo-400/60 hover:text-white active:cursor-grabbing"
+        title="Drag to move · Click to show Inspector HUD"
+      >
+        <span className="grid grid-cols-2 gap-0.5 text-zinc-500" aria-hidden="true">
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+        </span>
+        <Eye className="h-3.5 w-3.5 text-indigo-400" />
+        <span>Show HUD</span>
+      </div>
+    );
+  }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.target instanceof Element && e.target.closest('button, a, input, textarea')) {
@@ -288,6 +355,22 @@ export function InspectorHUD() {
           )}
           <button
             type="button"
+            onClick={() => {
+              const next = !isSelectPaused;
+              setSelectPaused(next);
+              if (next && isLocked) {
+                setLocked(false);
+              }
+            }}
+            title={isSelectPaused ? 'Resume selector (Alt+P)' : 'Pause selector / browse page (Alt+P)'}
+            className={`rounded p-1 hover:bg-zinc-800 ${
+              !isSelectPaused ? 'bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-400/40' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <MousePointer2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setLocked(!isLocked)}
             title={isLocked ? 'Unlock selection (Esc)' : 'Lock selection'}
             className={`rounded p-1 hover:bg-zinc-800 ${
@@ -295,6 +378,14 @@ export function InspectorHUD() {
             }`}
           >
             {isLocked ? <Lock className="h-3.5 w-3.5 text-emerald-400" /> : <Unlock className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsHudHidden(true)}
+            title="Hide HUD"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <EyeOff className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -830,12 +921,46 @@ export function InspectorHUD() {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 rounded-md bg-zinc-900/70 px-2 py-1 ring-1 ring-zinc-800">
-              <span className="truncate font-mono text-[10px] text-zinc-300" title={context.selector}>
-                {context.selector}
-              </span>
-              <CopyButton text={context.selector} label="Selector" />
-            </div>
+            {selectedElement && (() => {
+              const meta = {
+                framework: context.framework ?? 'dom',
+                componentName: context.componentName,
+                filePath: context.filePath,
+                lineNumber: context.lineNumber,
+              };
+              let locator = buildCodeLocator(selectedElement, meta);
+              let classesText = locator.classes.clean.join(' ') || locator.classes.raw;
+              let isParent = false;
+
+              if (!classesText) {
+                let parent = selectedElement.parentElement;
+                let depth = 0;
+                while (parent && depth < 3) {
+                  const parentLocator = buildCodeLocator(parent, meta);
+                  const parentClasses = parentLocator.classes.clean.join(' ') || parentLocator.classes.raw;
+                  if (parentClasses) {
+                    classesText = parentClasses;
+                    isParent = true;
+                    break;
+                  }
+                  parent = parent.parentElement;
+                  depth++;
+                }
+              }
+
+              if (!classesText) return null;
+              return (
+                <div className="flex items-center justify-between gap-2 rounded-md bg-zinc-900/70 px-2 py-1 ring-1 ring-zinc-800">
+                  <span
+                    className="truncate font-mono text-[10px] text-emerald-300"
+                    title={isParent ? `Parent classes: ${classesText}` : classesText}
+                  >
+                    {isParent ? `^ ${classesText}` : classesText}
+                  </span>
+                  <CopyButton text={classesText} label={isParent ? 'Parent Classes' : 'Classes'} />
+                </div>
+              );
+            })()}
 
             {context.a11y.contrastRatio !== null && (
               <div className="space-y-1 rounded-md bg-zinc-900/60 px-2 py-1 text-[11px]">
@@ -1022,6 +1147,30 @@ export function InspectorHUD() {
                         className="h-6 w-6 shrink-0 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
                         title="Pick color"
                       />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const EyeDropperCtor = (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
+                          if (!EyeDropperCtor) {
+                            showToast('Eyedropper not supported', '#f43f5e');
+                            return;
+                          }
+                          setColorPickerActive(true);
+                          try {
+                            const result = await new EyeDropperCtor().open();
+                            setTweaks((t) => ({ ...t, color: result.sRGBHex }));
+                            selectedElement.style.color = result.sRGBHex;
+                          } catch {
+                            // User cancelled eyedropper
+                          } finally {
+                            setColorPickerActive(false);
+                          }
+                        }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-950 text-zinc-400 transition-colors hover:border-indigo-400 hover:text-zinc-100"
+                        title="Eyedropper Color Picker"
+                      >
+                        <Pipette className="h-3 w-3" />
+                      </button>
                       <input
                         type="text"
                         placeholder={context.color}

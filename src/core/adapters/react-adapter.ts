@@ -75,12 +75,19 @@ export const ReactAdapter: FrameworkAdapter = {
     while (current && steps < 40) {
       const rawType = current.type as unknown;
       if (typeof rawType === 'function' || (rawType && typeof rawType === 'object')) {
+        const typeObj = rawType as {
+          displayName?: string;
+          name?: string;
+          type?: { displayName?: string; name?: string };
+          render?: { displayName?: string; name?: string };
+        };
         const name =
-          typeof rawType === 'function'
-            ? (rawType as { displayName?: string; name?: string }).displayName ||
-              (rawType as { name?: string }).name
-            : (rawType as { displayName?: string; name?: string }).displayName ||
-              (rawType as { name?: string }).name;
+          typeObj.displayName ||
+          typeObj.name ||
+          typeObj.type?.displayName ||
+          typeObj.type?.name ||
+          typeObj.render?.displayName ||
+          typeObj.render?.name;
         if (name && !componentName) {
           componentName = name;
           props = serializeProps(current.memoizedProps);

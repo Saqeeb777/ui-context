@@ -47,10 +47,13 @@ const SPACING_MAP: Record<number, string> = {
 };
 
 function mapSpacing(prefix: string, px: number): string | null {
-  if (px <= 0) return null;
   const rounded = Math.round(px);
-  const token = SPACING_MAP[rounded];
-  return token ? `${prefix}-${token}` : `${prefix}-[${rounded}px]`;
+  if (rounded === 0) return null;
+  if (rounded < 0 && !prefix.startsWith('m')) return null;
+  const abs = Math.abs(rounded);
+  const token = SPACING_MAP[abs];
+  const sign = rounded < 0 ? '-' : '';
+  return token ? `${sign}${prefix}-${token}` : `${sign}${prefix}-[${abs}px]`;
 }
 
 function mapAllSides(

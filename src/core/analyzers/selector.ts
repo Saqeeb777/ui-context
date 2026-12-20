@@ -114,24 +114,29 @@ export function generateSmartSelector(el: Element): string {
   let path = buildCssPath(el);
   if (path && isUniqueSelector(path, el)) return path;
 
-  // Fall back to adding a parent link / nth-of-type until unique, never empty.
-  if (!path) path = el.tagName.toLowerCase();
-  let ancestor = el.parentElement;
+  // Fall back to building a deeper ancestor path from `el` without duplicating intermediate nodes.
+  path = '';
+  let ancestor: Element | null = el;
   let guard = 0;
-  while (ancestor && !isUniqueSelector(path, el) && guard < 12) {
+  while (ancestor && ancestor !== document.documentElement && guard < 18) {
     const tag = ancestor.tagName.toLowerCase();
-    const parent = ancestor.parentElement;
-    let prefix = tag;
+    const parent: Element | null = ancestor.parentElement;
+    let segment = tag;
     if (ancestor.id && !/^\d/.test(ancestor.id)) {
-      prefix = `#${escapeIdent(ancestor.id)}`;
-    } else if (parent && sameTagSiblings(ancestor) > 1) {
-      prefix += `:nth-of-type(${nthOfType(ancestor)})`;
+      segment = `#${escapeIdent(ancestor.id)}`;
+      path = path ? `${segment} > ${path}` : segment;
+      if (isUniqueSelector(path, el)) return path;
+    } else {
+      if (parent && sameTagSiblings(ancestor) > 1) {
+        segment += `:nth-of-type(${nthOfType(ancestor)})`;
+      }
+      path = path ? `${segment} > ${path}` : segment;
+      if (isUniqueSelector(path, el)) return path;
     }
-    path = `${prefix} > ${path}`;
     ancestor = parent;
     guard++;
   }
-  return path;
+  return path || el.tagName.toLowerCase();
 }
 
 /**

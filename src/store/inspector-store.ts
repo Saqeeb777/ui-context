@@ -96,6 +96,7 @@ interface InspectorState {
   pendingAnnotation: PendingAnnotation | null;
   isSnappingMode: boolean;
   isColorPickerActive: boolean;
+  isSelectPaused: boolean;
   toast: { text: string; color?: string } | null;
   pendingSnapDataUrl: string | null;
   reselectAnnotationId: string | null;
@@ -118,6 +119,7 @@ interface InspectorState {
   setPendingAnnotation: (pending: PendingAnnotation | null) => void;
   setSnappingMode: (snapping: boolean) => void;
   setColorPickerActive: (active: boolean) => void;
+  setSelectPaused: (paused: boolean) => void;
   showToast: (text: string, color?: string) => void;
   setPendingSnapDataUrl: (url: string | null) => void;
   setReselectAnnotationId: (id: string | null) => void;
@@ -209,10 +211,14 @@ function persistAnnotations(annotations: Annotation[], immediate = true): void {
     }
   };
 
-  flushPendingWrite();
   if (immediate) {
+    flushPendingWrite();
     write();
   } else {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
     pendingWrite = write;
     persistTimer = setTimeout(() => {
       persistTimer = null;
@@ -441,11 +447,13 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
   pendingAnnotation: null,
   isSnappingMode: false,
   isColorPickerActive: false,
+  isSelectPaused: false,
   toast: null,
   pendingSnapDataUrl: null,
   reselectAnnotationId: null,
   toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
   setColorPickerActive: (isColorPickerActive) => set({ isColorPickerActive }),
+  setSelectPaused: (isSelectPaused) => set({ isSelectPaused }),
   showToast: (text, color) => {
     if (toastTimer !== null) {
       clearTimeout(toastTimer);

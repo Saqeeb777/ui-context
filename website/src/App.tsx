@@ -15,7 +15,21 @@ import {
   Terminal,
 } from 'lucide-react';
 
+declare const __GIT_LAST_UPDATED__: string;
+declare const __GIT_COMMIT_SHA__: string;
+
 const DOWNLOAD_URL = '/downloads/ui-context-inspector-v0.1.0.zip';
+const LAST_UPDATED_LABEL = (() => {
+  const date = new Date(__GIT_LAST_UPDATED__);
+  if (Number.isNaN(date.getTime())) return __GIT_LAST_UPDATED__;
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+})();
 const GITHUB_URL = 'https://github.com/Saqeeb777/ui-context';
 const GITHUB_CONTRIBUTING_URL = `${GITHUB_URL}/blob/main/docs/CONTRIBUTING.md`;
 const GITHUB_ISSUES_URL = `${GITHUB_URL}/issues/new/choose`;
@@ -84,30 +98,16 @@ const INSPECTABLE_ELEMENTS = [
 
 const SHORTCUTS = [
   { keys: 'Alt + I', action: 'Toggle inspector overlay on any page' },
+  { keys: 'Alt + P', action: 'Pause or resume click-selection to browse page' },
   { keys: 'Click', action: 'Lock or unlock the hovered element' },
   { keys: 'Shift + Click', action: 'Attach a numbered review note' },
   { keys: '↑ / ↓', action: 'Walk up to parent or down to child' },
   { keys: 'Esc', action: 'Exit active mode or clear selection' },
 ];
 
-const IDE_PROTOCOLS = [
-  { id: 'cursor', label: 'Cursor', uri: 'cursor://file/src/components/CheckoutButton.tsx:42' },
-  { id: 'vscode', label: 'VS Code', uri: 'vscode://file/src/components/CheckoutButton.tsx:42' },
-  { id: 'windsurf', label: 'Windsurf', uri: 'windsurf://file/src/components/CheckoutButton.tsx:42' },
-  { id: 'zed', label: 'Zed', uri: 'zed://file/src/components/CheckoutButton.tsx:42' },
-] as const;
-
 const CAPABILITIES = [
   {
     index: '01',
-    title: 'Component hierarchy & IDE deep links',
-    tag: 'Framework bridge',
-    description:
-      'Reads React Fiber and Vue component internals through a main-world bridge to surface component names, props, and exact file:line locations — then jumps straight into your editor.',
-    meta: ['React / Vue', 'vscode:// cursor:// zed://'],
-  },
-  {
-    index: '02',
     title: 'Numbered review notes',
     tag: 'Annotate & snap',
     description:
@@ -145,7 +145,7 @@ const MARQUEE_ITEMS = [
   'Box model',
   'React Fiber',
   'Vue internals',
-  'IDE deep links',
+
   'Contrast checks',
   'Region snapshots',
   'AI-ready Markdown',
@@ -158,14 +158,13 @@ export default function App() {
   const [outputMode, setOutputMode] = useState<'hud' | 'markdown'>('hud');
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [copiedExtUrl, setCopiedExtUrl] = useState(false);
-  const [copiedUri, setCopiedUri] = useState(false);
-  const [activeIde, setActiveIde] = useState<(typeof IDE_PROTOCOLS)[number]['id']>('cursor');
+
   const heroRef = useRef<HTMLElement | null>(null);
 
   const activeEl =
     INSPECTABLE_ELEMENTS.find((el) => el.id === selectedId) ?? INSPECTABLE_ELEMENTS[0];
 
-  const activeProtocol = IDE_PROTOCOLS.find((i) => i.id === activeIde) ?? IDE_PROTOCOLS[0];
+
 
   const markdownSnippet = `## ${activeEl.component}
 - **Selector:** \`${activeEl.selector}\`
@@ -226,9 +225,6 @@ export default function App() {
               <span className="text-sm font-semibold tracking-tight text-neutral-50">
                 UI Context Inspector
               </span>
-              <span className="mt-1 font-mono text-[9px] uppercase tracking-[0.22em] text-neutral-500">
-                Inspect · Export · Ship
-              </span>
             </span>
             <span className="hidden border border-white/10 px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 sm:inline-block">
               v0.1.0
@@ -253,12 +249,6 @@ export default function App() {
               className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100 md:inline"
             >
               Controls
-            </a>
-            <a
-              href="#open-source"
-              className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100 lg:inline"
-            >
-              Open source
             </a>
             <a
               href={GITHUB_URL}
@@ -295,36 +285,26 @@ export default function App() {
           <div className="hero-spotlight" aria-hidden="true" />
 
           <div className="relative mx-auto max-w-[1400px] px-6 pb-20 pt-10 lg:px-10 lg:pb-28">
-            {/* Film credits strip */}
-            <div
-              data-reveal
-              className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-5 font-mono text-[10px] uppercase tracking-[0.24em] text-neutral-500"
-            >
-              <span>Chrome extension — Manifest V3</span>
-              <span className="hidden sm:inline">Local-first / Zero telemetry</span>
-              <span>Reel 01 — 2026</span>
-            </div>
-
             {/* Headline block */}
-            <div className="grid gap-10 pt-14 lg:grid-cols-12 lg:gap-8 lg:pt-20">
+            <div className="grid gap-10 pt-6 lg:grid-cols-12 lg:gap-8 lg:pt-12">
               <div className="lg:col-span-8">
                 <div
                   data-reveal
                   className="mb-8 inline-flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-[0.2em] text-neutral-400"
                 >
                   <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-neutral-100" />
-                  Point. Click. Export.
+                  UI Context Inspector
                 </div>
 
                 <h1
                   data-reveal
                   style={{ '--reveal-delay': '90ms' } as React.CSSProperties}
-                  className="text-balance text-[clamp(3rem,8.2vw,7rem)] font-semibold leading-[0.92] tracking-[-0.045em] text-neutral-50"
+                  className="text-balance text-[clamp(2.75rem,7vw,5.75rem)] font-semibold leading-[0.95] tracking-[-0.04em] text-neutral-50"
                 >
-                  See the interface,
+                  Inspect any UI element.
                   <br />
-                  <span className="font-serif text-[1.06em] font-normal italic tracking-[-0.02em] text-neutral-400">
-                    not the guesswork.
+                  <span className="font-serif text-[1.04em] font-normal italic tracking-[-0.02em] text-neutral-400">
+                    Copy its exact context.
                   </span>
                 </h1>
               </div>
@@ -336,9 +316,9 @@ export default function App() {
                   className="border-l border-white/15 pl-5"
                 >
                   <p className="max-w-md text-[15px] leading-relaxed text-neutral-400">
-                    Stop describing UI bugs in paragraphs. Inspect computed styles, box-model
-                    spacing, and React or Vue source files — then paste structured Markdown
-                    straight into Cursor or Claude.
+                    Click any element on a page to inspect its computed styles, box model,
+                    accessibility, and React or Vue component source — then copy structured
+                    Markdown straight into Cursor, Claude, or your editor.
                   </p>
                   <div className="mt-7 flex flex-wrap items-center gap-3">
                     <a
@@ -369,6 +349,9 @@ export default function App() {
                       View on GitHub
                     </a>
                   </div>
+                  <p className="mt-3 font-mono text-[11px] text-neutral-500">
+                    Last updated {LAST_UPDATED_LABEL}
+                  </p>
                 </div>
               </div>
             </div>
@@ -381,7 +364,7 @@ export default function App() {
             >
               {/* Frame caption */}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.24em] text-neutral-500">
-                <span>Frame 001 — Live inspector</span>
+                <span>Interactive preview</span>
                 <span className="text-neutral-400">Click any element in the canvas</span>
               </div>
 
@@ -686,26 +669,17 @@ export default function App() {
         {/* ============ CAPABILITIES ============ */}
         <section id="capabilities" className="scroll-mt-16 border-b border-white/[0.08]">
           <div className="mx-auto max-w-[1400px] px-6 py-24 lg:px-10 lg:py-32">
-            <div className="grid gap-8 lg:grid-cols-12">
-              <div data-reveal className="lg:col-span-4">
-                <div className="font-mono text-[10px] uppercase tracking-[0.26em] text-neutral-500">
-                  02 / Capabilities
-                </div>
-                <h2 className="mt-6 text-balance text-4xl font-semibold leading-[0.98] tracking-[-0.035em] text-neutral-50 sm:text-5xl">
-                  Built for{' '}
-                  <span className="font-serif text-[1.08em] font-normal italic text-neutral-400">
-                    real
-                  </span>{' '}
-                  frontend debugging.
-                </h2>
+            <div data-reveal>
+              <div className="font-mono text-[10px] uppercase tracking-[0.26em] text-neutral-500">
+                02 / Capabilities
               </div>
-              <div data-reveal className="flex flex-col justify-end lg:col-span-5 lg:col-start-8">
-                <p className="max-w-md text-[15px] leading-relaxed text-neutral-400">
-                  Every inspector module runs locally in your browser. No accounts, no cloud sync,
-                  no external requests — just precise, structured context about the pixel you are
-                  pointing at.
-                </p>
-              </div>
+              <h2 className="mt-6 text-4xl font-semibold leading-[0.98] tracking-[-0.035em] text-neutral-50 sm:text-5xl">
+                Everything you need to{' '}
+                <span className="font-serif text-[1.08em] font-normal italic text-neutral-400">
+                  inspect
+                </span>{' '}
+                any UI element.
+              </h2>
             </div>
 
             {/* Editorial capability rows */}
@@ -900,7 +874,7 @@ export default function App() {
               {/* Shortcut table */}
               <div
                 data-reveal
-                className="border border-white/[0.1] lg:col-span-7"
+                className="border border-white/[0.1] lg:col-span-12"
               >
                 <div className="flex items-center justify-between border-b border-white/[0.1] px-6 py-4 font-mono text-[10px] uppercase tracking-[0.24em] text-neutral-500">
                   <span>Shortcut</span>
@@ -926,172 +900,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* IDE deep-link panel */}
-              <div
-                data-reveal
-                style={{ '--reveal-delay': '120ms' } as React.CSSProperties}
-                className="flex flex-col border border-white/[0.1] bg-[#080808] p-7 lg:col-span-5 lg:p-8"
-              >
-                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-neutral-500">
-                  IDE deep-link protocol
-                </div>
-                <p className="mt-4 text-sm leading-relaxed text-neutral-400">
-                  Choose your editor, then jump from any inspected DOM node straight to its exact
-                  source line.
-                </p>
 
-                <div className="mt-6 flex flex-wrap gap-2">
-                  {IDE_PROTOCOLS.map((ide) => (
-                    <button
-                      key={ide.id}
-                      type="button"
-                      onClick={() => setActiveIde(ide.id)}
-                      className={`border px-3.5 py-2 font-mono text-xs transition-colors ${
-                        activeIde === ide.id
-                          ? 'border-neutral-100 bg-neutral-100 text-neutral-950'
-                          : 'border-white/15 bg-white/[0.02] text-neutral-400 hover:border-white/35 hover:text-neutral-100'
-                      }`}
-                    >
-                      {ide.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mt-auto pt-10">
-                  <div className="mb-2 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.2em] text-neutral-600">
-                    <span>Generated URI</span>
-                    <button
-                      type="button"
-                      onClick={() => copyWithFeedback(activeProtocol.uri, setCopiedUri)}
-                      className="inline-flex items-center gap-1.5 text-neutral-400 transition-colors hover:text-neutral-100"
-                    >
-                      {copiedUri ? (
-                        <>
-                          <Check className="h-3 w-3" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <div className="relative border border-white/[0.1] bg-black p-4 pl-5 font-mono text-xs leading-relaxed text-neutral-200">
-                    <span
-                      className="absolute inset-y-0 left-0 w-px bg-neutral-100"
-                      aria-hidden="true"
-                    />
-                    <span className="break-all">{activeProtocol.uri}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ============ OPEN SOURCE ============ */}
-        <section id="open-source" className="scroll-mt-16 border-b border-white/[0.08]">
-          <div className="mx-auto max-w-[1400px] px-6 py-24 lg:px-10 lg:py-32">
-            <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-end">
-              <div data-reveal className="max-w-3xl">
-                <div className="font-mono text-[10px] uppercase tracking-[0.26em] text-neutral-500">
-                  05 / Open source
-                </div>
-                <h2 className="mt-6 text-balance text-4xl font-semibold leading-[0.98] tracking-[-0.035em] text-neutral-50 sm:text-5xl">
-                  Built in the open.{' '}
-                  <span className="font-serif text-[1.08em] font-normal italic text-neutral-400">
-                    Made to contribute.
-                  </span>
-                </h2>
-              </div>
-              <p data-reveal className="max-w-md text-[15px] leading-relaxed text-neutral-400">
-                MIT-licensed, local-first, and fully source-available. Read the code, report bugs,
-                suggest features, or open a pull request on GitHub.
-              </p>
-            </div>
-
-            <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                {
-                  href: GITHUB_URL,
-                  icon: Github,
-                  label: 'GitHub repository',
-                  title: 'Star & read the source',
-                  description: 'Explore the extension, website, docs, and release history.',
-                },
-                {
-                  href: GITHUB_CONTRIBUTING_URL,
-                  icon: GitPullRequest,
-                  label: 'Contributing',
-                  title: 'Open a pull request',
-                  description: 'Setup steps, coding conventions, and the PR checklist.',
-                },
-                {
-                  href: GITHUB_ISSUES_URL,
-                  icon: Bug,
-                  label: 'Issues',
-                  title: 'Report a bug or idea',
-                  description: 'Use the bug report and feature request templates.',
-                },
-                {
-                  href: GITHUB_SECURITY_URL,
-                  icon: ShieldCheck,
-                  label: 'Security',
-                  title: 'Report privately',
-                  description: 'Follow the security policy for vulnerability disclosures.',
-                },
-              ].map((item, i) => {
-                const Icon = item.icon;
-                return (
-                  <a
-                    key={item.title}
-                    href={item.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-reveal
-                    style={{ '--reveal-delay': `${i * 70}ms` } as React.CSSProperties}
-                    className="group flex flex-col border border-white/[0.1] bg-white/[0.02] p-6 transition-colors hover:border-white/30 hover:bg-white/[0.04]"
-                  >
-                    <div className="flex items-start justify-between">
-                      <span className="inline-flex h-9 w-9 items-center justify-center border border-white/15 text-neutral-200 transition-colors group-hover:border-white/35 group-hover:text-white">
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <ArrowUpRight className="h-4 w-4 text-neutral-600 transition-colors group-hover:text-neutral-200" />
-                    </div>
-                    <div className="mt-8 font-mono text-[10px] uppercase tracking-[0.22em] text-neutral-500">
-                      {item.label}
-                    </div>
-                    <h3 className="mt-3 text-base font-medium tracking-tight text-neutral-100">
-                      {item.title}
-                    </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-                      {item.description}
-                    </p>
-                  </a>
-                );
-              })}
-            </div>
-
-            <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[10px] uppercase tracking-[0.2em] text-neutral-600">
-              <a
-                href={`${GITHUB_URL}/blob/main/LICENSE`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-300"
-              >
-                <FileText className="h-3 w-3" />
-                MIT License
-              </a>
-              <a
-                href={GITHUB_CONDUCT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-300"
-              >
-                <Heart className="h-3 w-3" />
-                Code of Conduct
-              </a>
-              <span>Contributors welcome — issues and PRs are reviewed</span>
             </div>
           </div>
         </section>
@@ -1167,13 +976,11 @@ export default function App() {
                   <span className="text-base font-semibold tracking-tight text-neutral-100">
                     UI Context Inspector
                   </span>
-                  <span className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.22em] text-neutral-500">
-                    Inspect · Export · Ship
-                  </span>
                 </div>
               </div>
               <p className="mt-2 max-w-sm text-xs leading-relaxed text-neutral-500">
-                Local-first DOM &amp; component inspector for AI-assisted frontend development.
+                Inspect computed styles, box model, accessibility, and React or Vue components —
+                then export structured Markdown.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -1194,20 +1001,12 @@ export default function App() {
               >
                 Contribute
               </a>
-              <a
-                href={DOWNLOAD_URL}
-                download="ui-context-inspector-v0.1.0.zip"
-                className="inline-flex w-fit items-center gap-1.5 font-mono text-xs text-neutral-300 transition-colors hover:text-white"
-              >
-                Download v0.1.0 (.zip)
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </a>
             </div>
           </div>
 
           <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/[0.08] pt-6 font-mono text-[10px] uppercase tracking-[0.2em] text-neutral-600 sm:flex-row">
             <div>© {new Date().getFullYear()} UI Context Inspector</div>
-            <div>Manifest V3 · Zero telemetry</div>
+            <div>Updated {LAST_UPDATED_LABEL} · Manifest V3</div>
           </div>
         </div>
       </footer>
