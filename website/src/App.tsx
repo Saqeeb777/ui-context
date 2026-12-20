@@ -3,13 +3,24 @@ import {
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
+  Bug,
   Check,
   Copy,
+  FileText,
   FolderArchive,
+  GitPullRequest,
+  Github,
+  Heart,
+  ShieldCheck,
   Terminal,
 } from 'lucide-react';
 
 const DOWNLOAD_URL = '/downloads/ui-context-inspector-v0.1.0.zip';
+const GITHUB_URL = 'https://github.com/Saqeeb777/ui-context';
+const GITHUB_CONTRIBUTING_URL = `${GITHUB_URL}/blob/main/docs/CONTRIBUTING.md`;
+const GITHUB_ISSUES_URL = `${GITHUB_URL}/issues/new/choose`;
+const GITHUB_SECURITY_URL = `${GITHUB_URL}/blob/main/docs/SECURITY.md`;
+const GITHUB_CONDUCT_URL = `${GITHUB_URL}/blob/main/CODE_OF_CONDUCT.md`;
 
 function BrandMark({ className = 'h-8 w-8' }: { className?: string }) {
   return (
@@ -224,7 +235,7 @@ export default function App() {
             </span>
           </a>
 
-          <nav className="flex items-center gap-7">
+          <nav className="flex items-center gap-4 sm:gap-6">
             <a
               href="#capabilities"
               className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100 sm:inline"
@@ -242,6 +253,22 @@ export default function App() {
               className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100 md:inline"
             >
               Controls
+            </a>
+            <a
+              href="#open-source"
+              className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100 lg:inline"
+            >
+              Open source
+            </a>
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="UI Context Inspector on GitHub"
+              className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 transition-colors hover:text-neutral-100"
+            >
+              <Github className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">GitHub</span>
             </a>
             <a
               href={DOWNLOAD_URL}
@@ -331,6 +358,15 @@ export default function App() {
                     >
                       <Terminal className="h-4 w-4 text-neutral-400" />
                       Load unpacked
+                    </a>
+                    <a
+                      href={GITHUB_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 border border-white/15 px-5 py-3 text-sm font-medium text-neutral-200 transition-colors hover:border-white/35 hover:bg-white/[0.04]"
+                    >
+                      <Github className="h-4 w-4 text-neutral-400" />
+                      View on GitHub
                     </a>
                   </div>
                 </div>
@@ -953,6 +989,113 @@ export default function App() {
           </div>
         </section>
 
+        {/* ============ OPEN SOURCE ============ */}
+        <section id="open-source" className="scroll-mt-16 border-b border-white/[0.08]">
+          <div className="mx-auto max-w-[1400px] px-6 py-24 lg:px-10 lg:py-32">
+            <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-end">
+              <div data-reveal className="max-w-3xl">
+                <div className="font-mono text-[10px] uppercase tracking-[0.26em] text-neutral-500">
+                  05 / Open source
+                </div>
+                <h2 className="mt-6 text-balance text-4xl font-semibold leading-[0.98] tracking-[-0.035em] text-neutral-50 sm:text-5xl">
+                  Built in the open.{' '}
+                  <span className="font-serif text-[1.08em] font-normal italic text-neutral-400">
+                    Made to contribute.
+                  </span>
+                </h2>
+              </div>
+              <p data-reveal className="max-w-md text-[15px] leading-relaxed text-neutral-400">
+                MIT-licensed, local-first, and fully source-available. Read the code, report bugs,
+                suggest features, or open a pull request on GitHub.
+              </p>
+            </div>
+
+            <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                {
+                  href: GITHUB_URL,
+                  icon: Github,
+                  label: 'GitHub repository',
+                  title: 'Star & read the source',
+                  description: 'Explore the extension, website, docs, and release history.',
+                },
+                {
+                  href: GITHUB_CONTRIBUTING_URL,
+                  icon: GitPullRequest,
+                  label: 'Contributing',
+                  title: 'Open a pull request',
+                  description: 'Setup steps, coding conventions, and the PR checklist.',
+                },
+                {
+                  href: GITHUB_ISSUES_URL,
+                  icon: Bug,
+                  label: 'Issues',
+                  title: 'Report a bug or idea',
+                  description: 'Use the bug report and feature request templates.',
+                },
+                {
+                  href: GITHUB_SECURITY_URL,
+                  icon: ShieldCheck,
+                  label: 'Security',
+                  title: 'Report privately',
+                  description: 'Follow the security policy for vulnerability disclosures.',
+                },
+              ].map((item, i) => {
+                const Icon = item.icon;
+                return (
+                  <a
+                    key={item.title}
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-reveal
+                    style={{ '--reveal-delay': `${i * 70}ms` } as React.CSSProperties}
+                    className="group flex flex-col border border-white/[0.1] bg-white/[0.02] p-6 transition-colors hover:border-white/30 hover:bg-white/[0.04]"
+                  >
+                    <div className="flex items-start justify-between">
+                      <span className="inline-flex h-9 w-9 items-center justify-center border border-white/15 text-neutral-200 transition-colors group-hover:border-white/35 group-hover:text-white">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <ArrowUpRight className="h-4 w-4 text-neutral-600 transition-colors group-hover:text-neutral-200" />
+                    </div>
+                    <div className="mt-8 font-mono text-[10px] uppercase tracking-[0.22em] text-neutral-500">
+                      {item.label}
+                    </div>
+                    <h3 className="mt-3 text-base font-medium tracking-tight text-neutral-100">
+                      {item.title}
+                    </h3>
+                    <p className="mt-2 text-sm leading-relaxed text-neutral-400">
+                      {item.description}
+                    </p>
+                  </a>
+                );
+              })}
+            </div>
+
+            <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[10px] uppercase tracking-[0.2em] text-neutral-600">
+              <a
+                href={`${GITHUB_URL}/blob/main/LICENSE`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-300"
+              >
+                <FileText className="h-3 w-3" />
+                MIT License
+              </a>
+              <a
+                href={GITHUB_CONDUCT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-300"
+              >
+                <Heart className="h-3 w-3" />
+                Code of Conduct
+              </a>
+              <span>Contributors welcome — issues and PRs are reviewed</span>
+            </div>
+          </div>
+        </section>
+
         {/* ============ CLOSING CTA ============ */}
         <section className="relative overflow-hidden">
           <div className="glow-top pointer-events-none absolute inset-0" aria-hidden="true" />
@@ -1033,14 +1176,33 @@ export default function App() {
                 Local-first DOM &amp; component inspector for AI-assisted frontend development.
               </p>
             </div>
-            <a
-              href={DOWNLOAD_URL}
-              download="ui-context-inspector-v0.1.0.zip"
-              className="inline-flex w-fit items-center gap-1.5 font-mono text-xs text-neutral-300 transition-colors hover:text-white"
-            >
-              Download v0.1.0 (.zip)
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <a
+                href={GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex w-fit items-center gap-1.5 font-mono text-xs text-neutral-300 transition-colors hover:text-white"
+              >
+                <Github className="h-3.5 w-3.5" />
+                GitHub
+              </a>
+              <a
+                href={GITHUB_CONTRIBUTING_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex w-fit items-center gap-1.5 font-mono text-xs text-neutral-400 transition-colors hover:text-white"
+              >
+                Contribute
+              </a>
+              <a
+                href={DOWNLOAD_URL}
+                download="ui-context-inspector-v0.1.0.zip"
+                className="inline-flex w-fit items-center gap-1.5 font-mono text-xs text-neutral-300 transition-colors hover:text-white"
+              >
+                Download v0.1.0 (.zip)
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            </div>
           </div>
 
           <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/[0.08] pt-6 font-mono text-[10px] uppercase tracking-[0.2em] text-neutral-600 sm:flex-row">
