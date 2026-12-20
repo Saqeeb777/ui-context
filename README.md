@@ -1,5 +1,9 @@
 # UI Context Inspector
 
+[![CI](https://github.com/Saqeeb777/ui-context/actions/workflows/ci.yml/badge.svg)](https://github.com/Saqeeb777/ui-context/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Saqeeb777/ui-context/actions/workflows/codeql.yml/badge.svg)](https://github.com/Saqeeb777/ui-context/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A **zero-DevTools, local-first Manifest V3 browser extension** for frontend developers. Hover any element on a page to inspect its DOM, typography, layout, accessibility, design tokens, and React/Vue component source — then export structured context for AI coding agents or capture a clean screenshot.
 
 Built with **TypeScript, React 19, Tailwind CSS v4, Zustand, and Vite**, and packaged as a Chrome/Edge extension. The repository also contains the marketing and download website under [`website/`](website/).
@@ -20,6 +24,7 @@ Built with **TypeScript, React 19, Tailwind CSS v4, Zustand, and Vite**, and pac
 - [Documentation](#documentation)
 - [Security](#security)
 - [Contributing](#contributing)
+- [Code of Conduct](#code-of-conduct)
 - [License](#license)
 
 ---
@@ -243,7 +248,13 @@ UI Context Inspector is designed to be local-only and minimal-permission. If you
 
 ## Contributing
 
-Contributions are welcome. Please read [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) before opening an issue or pull request.
+Contributions are welcome. Please read [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) before opening an issue or pull request. Issue templates and a pull request checklist are provided in `.github/`.
+
+---
+
+## Code of Conduct
+
+This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold a respectful, harassment-free community.
 
 ---
 

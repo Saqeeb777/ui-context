@@ -105,7 +105,7 @@ Use concise, imperative commit messages with a short prefix when helpful:
 
 ## Code of Conduct
 
-Be respectful and constructive. Harassment, discrimination, or personal attacks are not tolerated in issues, pull requests, or discussions. Assume good intent and focus on solving the technical problem.
+This project follows the [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md). Be respectful and constructive. Harassment, discrimination, or personal attacks are not tolerated in issues, pull requests, or discussions. Report unacceptable behavior to the maintainer listed there.
 
 ---
 
