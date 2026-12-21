@@ -13,11 +13,11 @@ export function Toast() {
       data-ui-context-hud="true"
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed left-1/2 top-5 z-[2147483647] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-emerald-500/35 bg-zinc-950/95 px-5 py-2.5 font-mono text-sm font-medium text-emerald-300 shadow-[0_10px_35px_rgb(0,0,0,0.5)] backdrop-blur-xl"
+      className="pointer-events-none fixed left-1/2 top-5 z-[2147483647] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-line bg-panel/95 px-4 py-2 font-sans text-[12px] font-medium text-ink shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_12px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl"
     >
       {toast.color && (
         <span
-          className="h-3.5 w-3.5 rounded-sm border border-white/25"
+          className="h-3.5 w-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong"
           style={{ backgroundColor: toast.color }}
         />
       )}

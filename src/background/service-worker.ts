@@ -3,11 +3,44 @@
  * Handles toolbar icon clicks and keyboard shortcut commands.
  */
 
-async function toggleInspectorOnTab(tabId: number): Promise<void> {
+async function sendToggle(tabId: number): Promise<boolean> {
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'TOGGLE_INSPECTOR' });
+    return true;
   } catch {
-    // Content script may not be injected on restricted pages (e.g. chrome://)
+    return false;
+  }
+}
+
+async function injectContentScripts(tabId: number): Promise<void> {
+  const manifest = chrome.runtime.getManifest();
+  const scripts = manifest.content_scripts ?? [];
+  for (const script of scripts) {
+    if (!script.js?.length) continue;
+    const world = (script as { world?: string }).world;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: Boolean(script.all_frames) },
+        files: script.js,
+        ...(world === 'MAIN' ? { world: 'MAIN' as const } : {}),
+      });
+    } catch {
+      // Restricted pages (chrome://, Web Store, PDF viewer) will reject injection.
+    }
+  }
+}
+
+async function toggleInspectorOnTab(tabId: number): Promise<void> {
+  // Normal path: content script is already alive in this tab.
+  if (await sendToggle(tabId)) return;
+
+  // Fallback for restored/background tabs where the content script was never injected.
+  // `activeTab` grants temporary scripting access after the user clicks or uses the shortcut.
+  await injectContentScripts(tabId);
+  // Dynamic import of the injected content script is async; retry briefly.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await sendToggle(tabId)) return;
+    await new Promise((resolve) => setTimeout(resolve, 75));
   }
 }
 

@@ -25,18 +25,42 @@ function App() {
         ) {
           useInspectorStore.getState().setIdeProtocol(res.ideProtocol);
         }
+        if (res && (res.gridColor === null || typeof res.gridColor === 'string')) {
+          useInspectorStore.getState().setGridColor(res.gridColor);
+        }
       });
       void useInspectorStore.getState().loadAnnotationsForPage();
     } catch {
       // Ignore outside extension context
     }
-    const listener = (message: { type?: string }) => {
-      if (message?.type === 'TOGGLE_INSPECTOR') {
-        useInspectorStore.getState().toggleActive();
+    // Keep annotations and shared preferences in sync across open tabs.
+    const handleStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local') return;
+      try {
+        if (Object.keys(changes).some((key) => key.startsWith('annotations:'))) {
+          void useInspectorStore.getState().syncAnnotationsFromStorage();
+        }
+        if ('gridColor' in changes) {
+          const next = changes.gridColor.newValue;
+          if (next === null || typeof next === 'string') {
+            useInspectorStore.getState().setGridColor(next);
+          }
+        }
+        if ('ideProtocol' in changes) {
+          const next = changes.ideProtocol.newValue;
+          if (next === 'vscode' || next === 'cursor' || next === 'windsurf' || next === 'zed') {
+            useInspectorStore.getState().setIdeProtocol(next);
+          }
+        }
+      } catch {
+        // Ignore storage listener failures.
       }
     };
     try {
-      chrome.runtime?.onMessage?.addListener(listener);
+      chrome.storage?.onChanged?.addListener(handleStorageChange);
     } catch {
       // Ignore outside extension context
     }
@@ -68,7 +92,7 @@ function App() {
 
     return () => {
       try {
-        chrome.runtime?.onMessage?.removeListener(listener);
+        chrome.storage?.onChanged?.removeListener(handleStorageChange);
       } catch {
         // Ignore outside extension context
       }
@@ -93,9 +117,27 @@ function App() {
 
 let hasMounted = false;
 
+const EXTENSION_HOST_ATTR = 'data-ui-context-extension-host';
+
 function mountExtension() {
   if (hasMounted) return;
+  // Guard against a second injection in the same tab (e.g. restored tab fallback).
+  if (document.querySelector(`[${EXTENSION_HOST_ATTR}]`)) {
+    hasMounted = true;
+    return;
+  }
   hasMounted = true;
+
+  // Register before render so toolbar/shortcut toggles work immediately.
+  try {
+    chrome.runtime?.onMessage?.addListener((message: { type?: string }) => {
+      if (message?.type === 'TOGGLE_INSPECTOR') {
+        useInspectorStore.getState().toggleActive();
+      }
+    });
+  } catch {
+    // Ignore outside extension context
+  }
 
   // Do not let a page-owned element with the same ID block the inspector.
   const existing = document.getElementById(EXTENSION_ROOT_ID);
@@ -103,16 +145,17 @@ function mountExtension() {
 
   const host = document.createElement('div');
   host.id = hostId;
+  host.setAttribute(EXTENSION_HOST_ATTR, 'true');
   // Protect the host itself from page CSS selectors like `html > div { display: none }`.
   host.style.setProperty('all', 'initial', 'important');
   // Inline `all: initial !important` overrides the shadow `:host` rule, so re-apply
   // the base typography/theme values here to keep the extension UI out of serif fallback.
   host.style.setProperty(
     'font-family',
-    'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     'important'
   );
-  host.style.setProperty('color', '#f4f4f5', 'important');
+  host.style.setProperty('color', '#f8f8f6', 'important');
   host.style.setProperty('line-height', '1.5', 'important');
   host.style.setProperty('-webkit-font-smoothing', 'antialiased', 'important');
   host.style.setProperty('display', 'block', 'important');

@@ -10,7 +10,7 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["activeTab", "storage", "unlimitedStorage", "downloads"],
+  "permissions": ["activeTab", "scripting", "storage", "unlimitedStorage", "downloads"],
   "action": {
     "default_title": "Toggle UI Context Inspector (Alt+I)",
     "default_icon": {

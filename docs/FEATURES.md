@@ -4,7 +4,7 @@ This document lists every feature exposed by UI Context Inspector, including con
 
 ---
 
-## 1. Inspect Tab
+## 1. Element Tab
 
 ### Component & Source Mapping
 - Detects **React** and **Vue** components through the MAIN-world bridge.
@@ -24,7 +24,7 @@ This document lists every feature exposed by UI Context Inspector, including con
 - Generates CSS-safe selectors using `data-testid`, `data-test`, `#id`, `getByRole`-style attributes, and a minimal fallback path.
 - Highlights extension-owned UI so it never interferes with picking.
 
-### Layout Doctor
+### Layout Checks
 Automatically warns when:
 - `z-index` is applied to a `position: static` element.
 - `position: sticky` is blocked by an ancestor with `overflow: hidden | clip`.
@@ -35,7 +35,7 @@ Automatically warns when:
 - Computes contrast ratio and displays `AA`, `AAA`, or `Fail`.
 - Flags missing `alt` on images and missing accessible labels on interactive elements.
 
-### Live Style Tweaker
+### Preview Edits (Live Style Preview)
 - Edit `font-size`, `padding`, and `color` live on the selected element.
 - Native `<input type="color">` support.
 - **Reset** restores original inline styles and live text.
@@ -45,20 +45,20 @@ Automatically warns when:
 ### Exports
 - **Copy CSS** — computed/tweaked styles.
 - **Copy Tailwind** — mapped utility classes.
-- **Copy Markdown** — structured element context for AI agents.
+- **Copy Summary** — structured element context as Markdown for AI agents.
 - **Copy SVG** — available when the selected element is an SVG.
 - **PNG** — captures only the selected element (no HUD/overlays) and saves to `Downloads/UI-Context-Inspector/ui-context-<tag>-<timestamp>.png`.
 
 ---
 
-## 2. Box & Layout Tab
+## 2. Spacing Tab
 
 - **Box-Model Diagram:** Visualizes margin → border → padding → content with exact values.
 - **Computed Layout:** Shows `display`, `position`, `z-index`, `overflow`, `flex-direction`, `flex-wrap`, `gap`, `justify-content`, `align-items`, `border-radius`, `transition`, and `animation`.
 
 ---
 
-## 3. Page Audit Tab
+## 3. Page Scan Tab
 
 - Scans up to **1,500 DOM nodes**.
 - Reports:
@@ -75,8 +75,8 @@ Automatically warns when:
 ## 4. Toolbar & Overlay Controls
 
 - **Breakpoint Badge:** Live Tailwind breakpoint (`xs`–`2xl`) and viewport width.
-- **Pipette (Eyedropper):** Uses the native EyeDropper API where supported; copies the picked hex value. Shows a toast when unsupported.
-- **Responsive Column Grid:** 12 / 8 / 4 column overlay with responsive gutters and margins.
+- **Pick a Color (Eyedropper):** Uses the native EyeDropper API where supported; copies the picked hex value. Shows a toast when unsupported.
+- **Layout Grid:** 12 / 8 / 4 column overlay with responsive gutters and margins.
 - **Camera (PNG button):**
   - Hides the entire extension host during capture.
   - Auto-scrolls offscreen elements into view.
@@ -84,38 +84,40 @@ Automatically warns when:
   - Saves via `chrome.downloads` into `Downloads/UI-Context-Inspector/`.
   - Reuses a recent capture for 500 ms when the page has not changed (to respect Chrome's `captureVisibleTab` rate limit).
   - Restores extension visibility even when capture fails.
+- **Collapse Panel:** Shrinks the panel to a draggable pill; click to reopen.
+- **How to Use (Help):** Built-in guide explaining every tab, tool, and shortcut in plain language.
 - **Resize Handle:** Drag the bottom-right corner to adjust HUD width (`340px`–`720px`).
 - **Draggable HUD:** Drag the header to reposition; position is clamped inside the viewport.
 
 ---
 
-## 5. Annotate & Review
+## 5. Notes
 
 ### Creating Notes
 - Shortcut: `Shift + Click` any element.
-- Or enable **Annotate Mode** in the HUD.
+- Or click **Add note** in the panel header bar.
 - Fields:
-  - **Intent:** `fix`, `layout`, `style`, `a11y`, `copy`, `remove`
+  - **Type of note:** Fix bug, Layout, Style, Accessibility, Content, Remove
   - **Priority:** `blocking`, `major`, `minor`
   - **Comment:** free text (supports `Shift+Enter` for newline; `Enter` saves; IME composition is ignored)
-- Optional screenshot preview from a Snap Region capture.
+- Optional screenshot preview via **Add screenshot**.
 
-### Snap Region
+### Add Screenshot (Region Capture)
 - Drag a region on the page to capture a clean cropped PNG.
 - Extension UI is hidden during capture.
-- Result is copied to the clipboard when `ClipboardItem`/`navigator.clipboard.write` are available, otherwise shows a toast to copy from the Review tab.
+- Result is copied to the clipboard when `ClipboardItem`/`navigator.clipboard.write` are available, otherwise shows a toast to copy from the Notes tab.
 - Cancels with `Esc`.
 
-### Review Tab
+### Notes Tab
 - Numbered annotation list with intent color markers and priority badges.
 - Click a marker or list item to focus it.
 - Edit comments inline.
 - Re-bind an existing note to a different element.
 - Copy or download per-note PNG screenshots.
-- Export the whole review as a prompt:
-  - `agent` — detailed Markdown for coding agents
-  - `concise` — compact summary
-  - `json` — structured JSON
+- Copy all notes as a prompt:
+  - **AI prompt** (`agent`) — detailed Markdown for coding agents
+  - **Short** (`concise`) — compact summary
+  - **JSON** (`json`) — structured JSON
 - Clear all notes (persisted as empty for the current URL).
 
 ### Persistence

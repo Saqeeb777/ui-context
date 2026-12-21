@@ -5,9 +5,10 @@ import { copyTextToClipboard } from '@/utils/dom';
 interface CopyButtonProps {
   text: string;
   label?: string;
+  className?: string;
 }
 
-export function CopyButton({ text, label = 'Copy Context' }: CopyButtonProps) {
+export function CopyButton({ text, label = 'Copy', className = '' }: CopyButtonProps) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -30,23 +31,33 @@ export function CopyButton({ text, label = 'Copy Context' }: CopyButtonProps) {
     }, 1500);
   };
 
+  const textLabel = status === 'copied' ? 'Copied' : status === 'failed' ? 'Failed' : label;
+
   return (
     <button
       type="button"
       disabled={isEmpty}
       onClick={() => void handleCopy()}
-      className={`inline-flex items-center gap-1.5 rounded-md bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-300 ring-1 ring-indigo-400/30 transition hover:bg-indigo-500/30 active:scale-[0.98] ${
+      title={`Copy ${label}`}
+      aria-label={`Copy ${label}`}
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 text-[11px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-white/[0.07] hover:text-ink active:scale-[0.98] ${
         isEmpty ? 'cursor-not-allowed opacity-40' : ''
-      }`}
+      } ${
+        status === 'copied'
+          ? 'border-good/40 text-good'
+          : status === 'failed'
+          ? 'border-bad/40 text-bad'
+          : ''
+      } ${className}`}
     >
       {status === 'copied' ? (
-        <Check className="h-3.5 w-3.5 text-emerald-400" />
+        <Check className="h-3.5 w-3.5 text-good" />
       ) : status === 'failed' ? (
-        <X className="h-3.5 w-3.5 text-rose-400" />
+        <X className="h-3.5 w-3.5 text-bad" />
       ) : (
         <Copy className="h-3.5 w-3.5" />
       )}
-      <span>{status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : label}</span>
+      <span className="truncate">{textLabel}</span>
     </button>
   );
 }

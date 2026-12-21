@@ -90,6 +90,7 @@ interface InspectorState {
   selectedElement: Element | null;
   context: ElementContext | null;
   showGrid: boolean;
+  gridColor: string | null;
   ideProtocol: IdeProtocol;
   hudPosition: HudPosition;
   mode: InspectorMode;
@@ -105,6 +106,7 @@ interface InspectorState {
   pageRevision: number;
   toggleActive: () => void;
   toggleGrid: () => void;
+  setGridColor: (color: string | null) => void;
   setIdeProtocol: (protocol: IdeProtocol) => void;
   setActive: (active: boolean) => void;
   setLocked: (locked: boolean) => void;
@@ -149,6 +151,7 @@ interface InspectorState {
   clearAnnotations: () => void;
   flushPendingWrites: () => void;
   loadAnnotationsForPage: () => Promise<void>;
+  syncAnnotationsFromStorage: () => Promise<void>;
   switchPage: () => Promise<void>;
   reset: () => void;
 }
@@ -196,7 +199,7 @@ function notifyPersistError(): void {
   if (persistFailed) return;
   persistFailed = true;
   try {
-    useInspectorStore.getState().showToast('Could not save notes', '#f43f5e');
+    useInspectorStore.getState().showToast('Could not save notes', '#fb7185');
   } catch {
     // Store not ready yet.
   }
@@ -411,12 +414,12 @@ function normalizeProps(raw: unknown): Record<string, string> | undefined {
   if (!isRecord(raw)) return undefined;
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (Object.keys(out).length >= 8) break;
+    if (Object.keys(out).length >= 100) break;
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
       continue;
     }
-    const safeKey = cleanStoredString(key, 48);
-    const safeValue = cleanStoredString(String(value), 120);
+    const safeKey = cleanStoredString(key, 64);
+    const safeValue = cleanStoredString(String(value), 160);
     if (safeKey && safeValue) out[safeKey] = safeValue;
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -487,6 +490,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
   selectedElement: null,
   context: null,
   showGrid: false,
+  gridColor: null,
   ideProtocol: 'vscode',
   hudPosition: { x: 20, y: 20 },
   mode: 'inspect',
@@ -501,6 +505,18 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
   reselectAnnotationId: null,
   pageRevision: 0,
   toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
+  setGridColor: (gridColor) => {
+    if (get().gridColor === gridColor) return;
+    set({ gridColor });
+    try {
+      const result = chrome.storage?.local?.set({ gridColor }) as unknown as
+        | Promise<void>
+        | undefined;
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {
+      // Ignore outside extension context
+    }
+  },
   setColorPickerActive: (isColorPickerActive) => set({ isColorPickerActive }),
   setSelectPaused: (isSelectPaused) => set({ isSelectPaused }),
   showToast: (text, color) => {
@@ -514,6 +530,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
     }, 1800);
   },
   setIdeProtocol: (ideProtocol) => {
+    if (get().ideProtocol === ideProtocol) return;
     set({ ideProtocol });
     try {
       const result = chrome.storage?.local?.set({ ideProtocol }) as unknown as
@@ -745,6 +762,29 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
           deferredWrites.clear();
         }
       }
+    }
+  },
+  syncAnnotationsFromStorage: async () => {
+    try {
+      const key = getStorageKey();
+      const result = await chrome.storage?.local?.get(key);
+      const saved = result?.[key];
+      const hydrated = Array.isArray(saved)
+        ? saved
+            .map((item, idx) => hydrateAnnotation(item, idx))
+            .filter((a): a is Annotation => a !== null)
+        : [];
+      const current = get().annotations;
+      if (JSON.stringify(stripTransient(current)) === JSON.stringify(stripTransient(hydrated))) {
+        return;
+      }
+      const activeId = get().activeAnnotationId;
+      set({
+        annotations: hydrated,
+        activeAnnotationId: hydrated.some((a) => a.id === activeId) ? activeId : null,
+      });
+    } catch {
+      // Ignore outside extension context / corrupt storage
     }
   },
   switchPage: async () => {

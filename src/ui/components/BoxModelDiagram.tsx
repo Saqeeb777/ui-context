@@ -16,31 +16,35 @@ export function BoxModelDiagram({
   padding,
 }: BoxModelDiagramProps) {
   return (
-    <div className="rounded-lg border border-dashed border-amber-400/40 bg-amber-500/10 p-2 text-center font-mono text-[10px] tabular-nums text-amber-200">
-      <div className="flex items-center justify-between px-1 text-[9px] text-amber-300/80">
+    <div
+      className="rounded-xl border border-dashed border-line-strong bg-white/[0.02] p-2.5 text-center font-mono text-[10px] tabular-nums text-ink-3"
+      role="img"
+      aria-label={`Margin ${margin.top} ${margin.right} ${margin.bottom} ${margin.left}, border ${border.top}, padding ${padding.top} ${padding.right} ${padding.bottom} ${padding.left}, content ${width} by ${height}`}
+    >
+      <div className="flex items-center justify-between px-1 text-[9px] uppercase tracking-wide">
         <span>margin</span>
-        <span>{margin.top}</span>
+        <span className="text-ink-2">{margin.top}</span>
         <span className="w-6" />
       </div>
       <div className="my-1 flex items-center gap-1">
-        <span className="w-5 text-right">{margin.left}</span>
-        <div className="flex-1 rounded border border-zinc-500/50 bg-zinc-800/70 p-1.5 text-zinc-300">
-          <div className="flex items-center justify-between text-[9px] text-zinc-400">
+        <span className="w-5 text-right text-ink-2">{margin.left}</span>
+        <div className="flex-1 rounded-lg border border-warn/25 bg-warn/[0.05] p-1.5 text-warn/90">
+          <div className="flex items-center justify-between px-0.5 text-[9px] uppercase tracking-wide">
             <span>border</span>
             <span>{border.top}</span>
             <span className="w-5" />
           </div>
           <div className="my-1 flex items-center gap-1">
             <span className="w-4 text-right">{border.left}</span>
-            <div className="flex-1 rounded border border-emerald-400/40 bg-emerald-500/10 p-1.5 text-emerald-200">
-              <div className="flex items-center justify-between text-[9px] text-emerald-300/80">
+            <div className="flex-1 rounded-lg border border-accent/25 bg-accent/[0.08] p-1.5 text-accent-strong">
+              <div className="flex items-center justify-between px-0.5 text-[9px] uppercase tracking-wide">
                 <span>padding</span>
                 <span>{padding.top}</span>
                 <span className="w-5" />
               </div>
               <div className="my-1 flex items-center gap-1">
                 <span className="w-4 text-right">{padding.left}</span>
-                <div className="flex-1 rounded bg-indigo-500/25 py-1.5 text-[11px] font-semibold text-indigo-200 ring-1 ring-indigo-400/40">
+                <div className="flex-1 rounded-md bg-accent/20 py-1.5 text-[11px] font-semibold text-ink ring-1 ring-accent/35">
                   {width} × {height}
                 </div>
                 <span className="w-4 text-left">{padding.right}</span>
@@ -51,9 +55,9 @@ export function BoxModelDiagram({
           </div>
           <div>{border.bottom}</div>
         </div>
-        <span className="w-5 text-left">{margin.right}</span>
+        <span className="w-5 text-left text-ink-2">{margin.right}</span>
       </div>
-      <div>{margin.bottom}</div>
+      <div className="text-ink-2">{margin.bottom}</div>
     </div>
   );
 }

@@ -17,18 +17,46 @@ interface ReactFiber {
   return?: ReactFiber | null;
 }
 
+function serializePropValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'string') return value.slice(0, 160);
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'function') return `ƒ ${value.name || 'anonymous'}`;
+  if (typeof value === 'object') {
+    const obj = value as { $$typeof?: unknown; type?: unknown };
+    if (obj.$$typeof) {
+      const type = obj.type;
+      const name =
+        typeof type === 'string'
+          ? type
+          : (type as { displayName?: string; name?: string } | undefined)?.displayName ||
+            (type as { name?: string } | undefined)?.name;
+      return name ? `<${name}>` : '<element>';
+    }
+    try {
+      const json = JSON.stringify(value);
+      if (json !== undefined) return json.length > 160 ? `${json.slice(0, 159)}…` : json;
+    } catch {
+      // Circular or non-serializable value.
+    }
+    return Array.isArray(value) ? `Array(${value.length})` : '[object]';
+  }
+  return String(value);
+}
+
 function serializeProps(raw?: Record<string, unknown>): Record<string, string> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Record<string, string> = {};
   try {
     for (const [k, v] of Object.entries(raw)) {
-      if (k === 'children' || typeof v === 'function') continue;
-      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-        out[k] = String(v).slice(0, 48);
-      } else if (v && typeof v === 'object') {
-        out[k] = Array.isArray(v) ? `Array(${v.length})` : '{...}';
-      }
-      if (Object.keys(out).length >= 8) break;
+      // React internals are not component props.
+      if (k === 'key' || k === 'ref' || k === '__self' || k === '__source') continue;
+      if (Object.keys(out).length >= 100) break;
+      out[k] = serializePropValue(v);
     }
   } catch {
     // Ignore hostile/throwing prop getters.

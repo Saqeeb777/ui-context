@@ -2,7 +2,7 @@ import type { ComponentMetadata } from '@/core/adapters/types';
 
 const MAX_NAME = 120;
 const MAX_PATH = 320;
-const MAX_PROPS = 8;
+const MAX_PROPS = 100;
 
 export function cleanText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -61,8 +61,8 @@ export function sanitizeComponentMetadata(raw: unknown): ComponentMetadata | nul
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(input.props as Record<string, unknown>)) {
       if (Object.keys(out).length >= MAX_PROPS) break;
-      const safeKey = cleanText(key, 48);
-      const safeValue = cleanText(value, MAX_NAME);
+      const safeKey = cleanText(key, 64);
+      const safeValue = cleanText(value, 160);
       if (safeKey && safeValue !== undefined) out[safeKey] = safeValue;
     }
     if (Object.keys(out).length > 0) props = out;

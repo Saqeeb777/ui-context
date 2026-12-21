@@ -45,7 +45,7 @@ Everything stays on your machine. There are no accounts, no analytics, and no ex
 
 ## Features
 
-### Inspect
+### Element tab
 - Click-to-lock hover picking with `↑` / `↓` parent/child navigation.
 - Smart CSS selectors with `data-testid`, `#id`, ARIA role, and safe fallback paths.
 - React and Vue component detection through a dedicated `MAIN`-world bridge.
@@ -53,20 +53,21 @@ Everything stays on your machine. There are no accounts, no analytics, and no ex
 - Typography, colors, spacing, dimensions, CSS tokens, and Tailwind class mapping.
 - WCAG 2.1 contrast calculation plus missing `alt` / `aria-label` warnings.
 - Layout Doctor warnings: static `z-index`, sticky/overflow traps, horizontal overflow.
-- Live style tweaker (`font-size`, `padding`, `color`) with reset.
-- One-click CSS, Tailwind, and Markdown exports.
+- Preview edits: temporary live text and style tweaks (`font-size`, `padding`, `color`) with reset.
+- One-click CSS, Tailwind, and Summary (Markdown) exports.
+- Built-in **How to use** guide explaining every tab, tool, and shortcut.
 
-### Layout
+### Spacing tab
 - Visual box-model diagram with exact margin, border, and padding values.
 - Computed display, position, flex/grid properties, overflow, radius, transitions, and animations.
 
-### Page Audit
+### Page scan tab
 - Scans up to 1,500 DOM nodes for fonts, font sizes, colors, loaded `@font-face` rules, and SVG assets.
 
-### Review & Annotations
-- Shift+Click or Annotate Mode to attach numbered notes with intent and priority.
-- Snap Region tool for clean cropped region screenshots copied to the clipboard.
-- Editable review list with element re-binding, per-note PNG copy/download, and prompt export (`agent`, `concise`, `json`).
+### Notes tab
+- Shift+Click or **Add note** to attach numbered notes with a type and priority.
+- **Add screenshot** tool for clean cropped region captures copied to the clipboard.
+- Editable notes list with element re-binding, per-note PNG copy/download, and prompt copy (`AI prompt`, `Short`, `JSON`).
 - Annotations persist per URL in `chrome.storage.local` and reload on SPA route changes.
 
 ### Overlay Tools & Capture
@@ -120,20 +121,20 @@ Press `Alt+I` or click the extension toolbar icon on any webpage to toggle the i
 | Lock / unlock hovered element | Click |
 | Walk to parent / first child | `↑` / `↓` while locked |
 | Show distance redlines | Hold `Alt` while locked |
-| Attach a review note | `Shift + Click` or Annotate Mode |
+| Add a note | `Shift + Click` or **Add note** |
 | Cancel / unlock / close | `Esc` |
 | Capture selected element as PNG | Camera button in the HUD |
-| Capture a region screenshot | Snap Region tool |
+| Capture a region screenshot | **Add screenshot** (inside a note) |
 | Toggle column grid | Grid button in the HUD |
 | Pick a pixel color | Pipette button in the HUD |
 
 A typical workflow:
 
 1. Toggle the inspector and hover an element.
-2. Click to lock it and inspect the **Inspect**, **Layout**, and **Audit** tabs.
-3. Copy CSS / Tailwind / Markdown, or open the source file in your IDE.
+2. Click to lock it and explore the **Element**, **Spacing**, and **Page scan** tabs.
+3. Copy CSS / Tailwind / Summary, or open the source file in your IDE.
 4. For review work, press `Shift + Click` to add notes and snap screenshots.
-5. Export the generated prompt from the **Review** tab.
+5. Copy the generated prompt from the **Notes** tab.
 
 ---
 

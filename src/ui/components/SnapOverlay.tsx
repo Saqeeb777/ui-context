@@ -84,20 +84,20 @@ export function SnapOverlay() {
           const blob = await res.blob();
           await navigator.clipboard.write([new ClipboardItemCtor({ 'image/png': blob })]);
           if (captureRunRef.current !== runId) return;
-          showToast('Screenshot Copied ✓');
+          showToast('Screenshot copied');
         } catch {
           if (captureRunRef.current === runId) {
-            showToast('Screenshot Captured ✓ (use Copy in Review)');
+            showToast('Screenshot captured — use Copy in Notes');
           }
         }
       } else {
         if (captureRunRef.current === runId) {
-          showToast('Screenshot Failed', '#f43f5e');
+          showToast('Screenshot failed', '#fb7185');
         }
       }
     } catch {
       if (captureRunRef.current === runId) {
-        showToast('Screenshot Failed', '#f43f5e');
+        showToast('Screenshot failed', '#fb7185');
       }
     } finally {
       if (captureRunRef.current === runId) {
@@ -109,7 +109,7 @@ export function SnapOverlay() {
   return (
     <div
       data-ui-context-hud="true"
-      className="fixed inset-0 z-[2147483647] cursor-crosshair touch-none bg-black/15"
+      className="fixed inset-0 z-[2147483647] cursor-crosshair touch-none bg-black/20"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -131,13 +131,17 @@ export function SnapOverlay() {
       onPointerCancel={() => updateDrag(null)}
     >
       {!drag && (
-        <div className="pointer-events-none fixed left-1/2 top-4 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/90 px-3.5 py-1.5 text-xs font-medium text-zinc-100 shadow-xl backdrop-blur-md">
-          Drag to capture screenshot • <span className="text-zinc-400">Esc to cancel</span>
+        <div className="pointer-events-none fixed left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel/95 px-3.5 py-1.5 font-sans text-[12px] font-medium text-ink shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-md">
+          <span>Drag to capture a screenshot</span>
+          <span className="text-ink-3">·</span>
+          <span className="text-ink-2">
+            <kbd className="ui-kbd">Esc</kbd> to cancel
+          </span>
         </div>
       )}
       {rect && (
         <div
-          className="pointer-events-none fixed border-2 border-indigo-400 bg-indigo-500/15 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]"
+          className="pointer-events-none fixed border-2 border-accent bg-accent/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]"
           style={{
             left: rect.left,
             top: rect.top,

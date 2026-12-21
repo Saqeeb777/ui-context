@@ -1,5 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, Copy, Crosshair, Download, ExternalLink, Eye, EyeOff, LayoutGrid, Lock, MessageSquarePlus, MousePointer2, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Box,
+  Camera,
+  Check,
+  CircleHelp,
+  Copy,
+  Crosshair,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  LayoutGrid,
+  Lock,
+  MessageSquarePlus,
+  MousePointer2,
+  Pipette,
+  RotateCcw,
+  ScanSearch,
+  StickyNote,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
 import { useInspectorStore, type IdeProtocol } from '@/store/inspector-store';
 import { clampToViewport, copyTextToClipboard, resolveAnnotationElement } from '@/utils/dom';
 import { sanitizeFilePath, sanitizeLineNumber } from '@/utils/metadata';
@@ -13,6 +37,73 @@ import { captureElementScreenshot, downloadPngDataUrl, hideExtensionHost, restor
 
 type HudTab = 'inspect' | 'layout' | 'audit' | 'review';
 
+const TABS: {
+  id: HudTab;
+  label: string;
+  icon: typeof MousePointer2;
+  hint: string;
+}[] = [
+  {
+    id: 'inspect',
+    label: 'Element',
+    icon: MousePointer2,
+    hint: 'Font, colors, size and source for the selected element.',
+  },
+  {
+    id: 'review',
+    label: 'Notes',
+    icon: StickyNote,
+    hint: 'Numbered feedback notes you can copy as a ready-to-send prompt.',
+  },
+  {
+    id: 'layout',
+    label: 'Spacing',
+    icon: Box,
+    hint: 'Box model, spacing and layout values for the selected element.',
+  },
+  {
+    id: 'audit',
+    label: 'Page scan',
+    icon: ScanSearch,
+    hint: 'Every font, text size, color and SVG used on this page.',
+  },
+];
+
+const FORMAT_LABELS: Record<PromptFormat, string> = {
+  agent: 'AI prompt',
+  concise: 'Short',
+  json: 'JSON',
+};
+
+function IconButton({
+  label,
+  active,
+  tone,
+  onClick,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  tone?: 'good';
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      data-active={active ? 'true' : undefined}
+      data-tone={tone}
+      className="ui-icon-btn"
+    >
+      {children}
+    </button>
+  );
+}
+
 function getBreakpoint(width: number): string {
   if (width >= 1536) return '2xl';
   if (width >= 1280) return 'xl';
@@ -22,8 +113,21 @@ function getBreakpoint(width: number): string {
   return 'xs';
 }
 
+function stepCssValue(raw: string, fallback: string, delta: number): string | null {
+  const parse = (value: string) => {
+    const match = value.trim().match(/^(-?\d*\.?\d+)([a-z%]+)?$/i);
+    if (!match) return null;
+    return { num: parseFloat(match[1]), unit: match[2] ?? 'px' };
+  };
+  const base = parse(raw) ?? parse(fallback);
+  if (!base) return null;
+  const step = /^(rem|em)$/i.test(base.unit) ? 0.125 : 1;
+  const next = Math.max(0, base.num + delta * step);
+  return `${Math.round(next * 1000) / 1000}${base.unit}`;
+}
+
 const DEFAULT_HUD_WIDTH = 460;
-const HUD_HEIGHT = 440;
+const HUD_HEIGHT = 480;
 
 interface InlineStyleSnapshot {
   value: string;
@@ -71,10 +175,15 @@ export function InspectorHUD() {
   const setSelectPaused = useInspectorStore((s) => s.setSelectPaused);
   const showGrid = useInspectorStore((s) => s.showGrid);
   const toggleGrid = useInspectorStore((s) => s.toggleGrid);
+  const gridColor = useInspectorStore((s) => s.gridColor);
+  const setGridColor = useInspectorStore((s) => s.setGridColor);
   const showToast = useInspectorStore((s) => s.showToast);
 
   const dragOffset = useRef<{ x: number; y: number } | null>(null);
   const resizeStart = useRef<{ x: number; width: number } | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const hudHeightRef = useRef(HUD_HEIGHT);
   const editableTextNodesRef = useRef<{ node: Text; original: string }[]>([]);
   const originalInlineRef = useRef<{
     fontSize: InlineStyleSnapshot;
@@ -86,7 +195,7 @@ export function InspectorHUD() {
     color: { value: '', priority: '' },
   });
   const [hudWidth, setHudWidth] = useState(DEFAULT_HUD_WIDTH);
-  const [showTweaker, setShowTweaker] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [isHudHidden, setIsHudHidden] = useState(false);
   const [tweaks, setTweaks] = useState<{ fontSize?: string; padding?: string; color?: string }>({});
   const [liveTexts, setLiveTexts] = useState<string[]>([]);
@@ -99,7 +208,7 @@ export function InspectorHUD() {
   const handleEyedropper = async () => {
     const EyeDropperCtor = (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
     if (!EyeDropperCtor) {
-      showToast('Eyedropper not supported', '#f43f5e');
+      showToast('Color picker is not supported in this browser', '#fb7185');
       return;
     }
     setColorPickerActive(true);
@@ -108,7 +217,7 @@ export function InspectorHUD() {
       const result = await new EyeDropperCtor().open();
       setPickedColor(result.sRGBHex);
       const copied = await copyTextToClipboard(result.sRGBHex);
-      showToast(copied ? `${result.sRGBHex} Copied ✓` : `${result.sRGBHex} picked (copy failed)`, result.sRGBHex);
+      showToast(copied ? `Copied ${result.sRGBHex}` : `Picked ${result.sRGBHex} (copy failed)`, result.sRGBHex);
     } catch {
       // User cancelled eyedropper
     } finally {
@@ -121,7 +230,12 @@ export function InspectorHUD() {
   const handleCaptureScreenshot = async () => {
     if (!selectedElement || !context) return;
     const ok = await captureElementScreenshot(selectedElement, context.tag);
-    showToast(ok ? 'PNG Saved to Downloads/UI-Context-Inspector ✓' : 'Screenshot Failed', ok ? '#34d399' : '#f43f5e');
+    showToast(ok ? 'PNG saved to Downloads/UI-Context-Inspector' : 'Screenshot failed', ok ? '#58d68d' : '#fb7185');
+  };
+
+  const copyValue = async (value: string, label = 'Value') => {
+    const ok = await copyTextToClipboard(value);
+    showToast(ok ? `Copied ${label}` : 'Copy failed', value.startsWith('#') || value.startsWith('rgb') ? value : undefined);
   };
 
   useEffect(() => {
@@ -130,7 +244,7 @@ export function InspectorHUD() {
       setViewportWidth(window.innerWidth);
       setHudWidth((w) => {
         const nextW = Math.min(w, Math.max(320, window.innerWidth - 24));
-        updatePos(clampToViewport(pos.x, pos.y, nextW, HUD_HEIGHT));
+        updatePos(clampToViewport(pos.x, pos.y, nextW, hudHeightRef.current));
         return nextW;
       });
     };
@@ -138,10 +252,40 @@ export function InspectorHUD() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  // Always start a tab at the top so content is never hidden above the scroll area.
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [activeTab, showHelp]);
+
+  // Keep the whole panel inside the viewport as its height changes (e.g. Notes tab).
+  useEffect(() => {
+    if (!isActive || isSnappingMode || isHudHidden) return;
+    const el = asideRef.current;
+    if (!el) return;
+    const keepInView = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0) hudHeightRef.current = rect.height;
+      const state = useInspectorStore.getState();
+      const pos = state.hudPosition;
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      if (pos.x > maxX || pos.y > maxY) {
+        state.setHudPosition({ x: Math.min(pos.x, maxX), y: Math.min(pos.y, maxY) });
+      }
+    };
+    keepInView();
+    const observer = new ResizeObserver(keepInView);
+    observer.observe(el);
+    window.addEventListener('resize', keepInView);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', keepInView);
+    };
+  }, [isActive, isSnappingMode, isHudHidden, activeTab, annotations.length]);
+
   useEffect(() => {
     if (!isActive) {
       setIsHudHidden(false);
-      setShowTweaker(false);
       setAuditResult(null);
     }
   }, [isActive]);
@@ -221,7 +365,7 @@ export function InspectorHUD() {
           if (Math.hypot(nextX - hudPosition.x, nextY - hudPosition.y) > 4) {
             e.currentTarget.dataset.moved = 'true';
           }
-          const next = clampToViewport(nextX, nextY, 130, 36);
+          const next = clampToViewport(nextX, nextY, 140, 36);
           setHudPosition(next);
         }}
         onPointerUp={(e) => {
@@ -233,7 +377,7 @@ export function InspectorHUD() {
                 hudPosition.x,
                 hudPosition.y,
                 Math.min(hudWidth, window.innerWidth - 24),
-                HUD_HEIGHT
+                hudHeightRef.current
               )
             );
             setIsHudHidden(false);
@@ -245,25 +389,20 @@ export function InspectorHUD() {
         style={{
           transform: `translate3d(${hudPosition.x}px, ${hudPosition.y}px, 0)`,
         }}
-        className="pointer-events-auto fixed left-0 top-0 z-[2147483647] flex cursor-grab touch-none select-none items-center gap-2 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1.5 font-sans text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md transition-colors hover:border-indigo-400/60 hover:text-white active:cursor-grabbing"
-        title="Drag to move · Click to show Inspector HUD"
+        className="pointer-events-auto fixed left-0 top-0 z-[2147483647] flex cursor-grab touch-none select-none items-center gap-2 rounded-full border border-line bg-panel/95 py-1.5 pl-2 pr-3 font-sans text-[11px] font-medium text-ink shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl transition-colors hover:border-line-strong active:cursor-grabbing"
+        title="Drag to move · Click to show the inspector"
       >
-        <span className="grid grid-cols-2 gap-0.5 text-zinc-500" aria-hidden="true">
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
-          <span className="h-0.5 w-0.5 rounded-full bg-current" />
+        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-accent/15 text-accent" aria-hidden="true">
+          <Crosshair className="h-3 w-3" />
         </span>
-        <Eye className="h-3.5 w-3.5 text-indigo-400" />
-        <span>Show HUD</span>
+        <Eye className="h-3.5 w-3.5 text-ink-2" />
+        <span>Show inspector</span>
       </div>
     );
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.target instanceof Element && e.target.closest('button, a, input, textarea')) {
+    if (e.target instanceof Element && e.target.closest('button, a, input, textarea, select')) {
       return;
     }
     dragOffset.current = {
@@ -279,7 +418,7 @@ export function InspectorHUD() {
       e.clientX - dragOffset.current.x,
       e.clientY - dragOffset.current.y,
       Math.min(hudWidth, window.innerWidth - 24),
-      HUD_HEIGHT
+      hudHeightRef.current
     );
     setHudPosition(next);
   };
@@ -293,7 +432,7 @@ export function InspectorHUD() {
   };
 
   const handleResetDocument = () => {
-    if (annotations.length > 0 && !window.confirm('Clear all annotations on this page?')) return;
+    if (annotations.length > 0 && !window.confirm('Clear all notes on this page?')) return;
     clearAnnotations();
   };
 
@@ -334,67 +473,60 @@ export function InspectorHUD() {
         .join('\n')
     : '';
 
+  const activeTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+
   return (
     <aside
-      className="fixed left-0 top-0 z-[2147483647] max-w-[calc(100vw-24px)] select-none overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/92 text-xs text-zinc-100 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-shadow"
+      ref={asideRef}
+      className="ui-hud fixed left-0 top-0 z-[2147483647] flex max-w-[calc(100vw-24px)] select-none flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 font-sans text-[12px] leading-normal text-ink shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05),0_24px_56px_-16px_rgba(0,0,0,0.8)] backdrop-blur-xl"
       style={{
         width: `${hudWidth}px`,
+        maxHeight: `calc(100vh - ${Math.max(8, hudPosition.y)}px - 8px)`,
         transform: `translate3d(${hudPosition.x}px, ${hudPosition.y}px, 0)`,
       }}
     >
-      {/* Draggable Header */}
+      {/* Draggable header */}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="flex cursor-grab touch-none items-center justify-between border-b border-zinc-800 px-3 py-2 active:cursor-grabbing"
+        className="flex shrink-0 cursor-grab touch-none items-center justify-between gap-1 border-b border-line px-3 py-2 active:cursor-grabbing"
       >
-        <div className="flex items-center gap-2 font-medium text-zinc-200">
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+        <div className="flex min-w-0 items-center gap-2" title="UI Context Inspector">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-gradient-to-br from-accent/30 to-accent/5 text-accent-strong ring-1 ring-accent/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+            <Crosshair className="h-3.5 w-3.5" />
+          </span>
+          <span className="shrink-0 rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] text-ink-2">
             {getBreakpoint(viewportWidth)} · {viewportWidth}px
           </span>
-          {isLocked && (
-            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-              Locked
-            </span>
-          )}
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
+        <div className="flex shrink-0 items-center gap-0.5">
+          <IconButton
+            label={showHelp ? 'Close guide' : 'How to use · Feature guide'}
+            active={showHelp}
+            onClick={() => setShowHelp((v) => !v)}
+          >
+            <CircleHelp className="h-3.5 w-3.5" />
+          </IconButton>
+          <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
+          <IconButton
+            label={showGrid ? 'Hide layout grid' : 'Show layout grid (12 / 8 / 4 columns)'}
+            active={showGrid}
             onClick={toggleGrid}
-            title={showGrid ? 'Hide Responsive Column Grid' : 'Show Responsive Column Grid (12/8/4)'}
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              showGrid ? 'bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-400/40' : 'text-zinc-400 hover:text-zinc-100'
-            }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            label={pickedColor ? `Copied ${pickedColor}` : 'Pick a color from the page'}
+            active={Boolean(pickedColor)}
             onClick={() => void handleEyedropper()}
-            title={pickedColor ? `Copied ${pickedColor}` : 'Eyedropper Color Picker'}
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              pickedColor ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-100'
-            }`}
           >
             <Pipette className="h-3.5 w-3.5" />
-          </button>
-          {context && (
-            <button
-              type="button"
-              onClick={() => setShowTweaker((v) => !v)}
-              title="Live Style Tweaker"
-              className={`rounded p-1 hover:bg-zinc-800 ${
-                showTweaker ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              <Sliders className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            label={isSelectPaused ? 'Resume picking elements (Alt+P)' : 'Pause picking to browse the page (Alt+P)'}
+            active={!isSelectPaused}
             onClick={() => {
               const next = !isSelectPaused;
               setSelectPaused(next);
@@ -402,135 +534,261 @@ export function InspectorHUD() {
                 setLocked(false);
               }
             }}
-            title={isSelectPaused ? 'Resume selector (Alt+P)' : 'Pause selector / browse page (Alt+P)'}
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              !isSelectPaused ? 'bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-400/40' : 'text-zinc-500 hover:text-zinc-200'
-            }`}
           >
             <MousePointer2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
+          <IconButton
+            label={isLocked ? 'Unlock selection (Esc)' : 'Lock the hovered element'}
+            active={isLocked}
+            tone="good"
             onClick={() => setLocked(!isLocked)}
-            title={isLocked ? 'Unlock selection (Esc)' : 'Lock selection'}
-            className={`rounded p-1 hover:bg-zinc-800 ${
-              isLocked ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/40' : 'text-zinc-400 hover:text-zinc-100'
-            }`}
           >
-            {isLocked ? <Lock className="h-3.5 w-3.5 text-emerald-400" /> : <Unlock className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsHudHidden(true)}
-            title="Hide HUD"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          >
+            {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+          </IconButton>
+          <IconButton label="Collapse panel" onClick={() => setIsHudHidden(true)}>
             <EyeOff className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setActive(false)}
-            title="Close (Esc)"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          >
+          </IconButton>
+          <IconButton label="Close inspector (Esc)" onClick={() => setActive(false)}>
             <X className="h-3.5 w-3.5" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
-      {/* Tabs + Annotate Mode Toggle */}
-      <div className="flex items-center gap-1 border-b border-white/10 bg-white/[0.02] p-1 text-[11px] font-medium">
-        <div className="grid flex-1 grid-cols-4 gap-1">
-          {(
-            [
-              ['inspect', 'Inspect'],
-              ['layout', 'Layout'],
-              ['audit', 'Audit'],
-              ['review', `Review${annotations.length > 0 ? ` (${annotations.length})` : ''}`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setActiveTab(id)}
-              className={`rounded-lg py-1.5 transition-all ${
-                activeTab === id
-                  ? 'bg-indigo-500/20 text-indigo-300 shadow-sm ring-1 ring-indigo-400/30'
-                  : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+      {/* Tabs */}
+      <div className="shrink-0 px-2 pb-1.5 pt-2">
+        <div className="flex items-center gap-0.5 rounded-xl border border-line bg-black/25 p-0.5">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActiveTab = activeTab === tab.id && !showHelp;
+            const count = tab.id === 'review' ? annotations.length : 0;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={isActiveTab ? 'page' : undefined}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setShowHelp(false);
+                }}
+                className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-1 py-1.5 text-[11px] font-medium transition-all duration-150 ${
+                  isActiveTab
+                    ? 'bg-raised text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-line'
+                    : 'text-ink-2 hover:bg-white/[0.04] hover:text-ink'
+                }`}
+                title={tab.label}
+              >
+                <Icon className={`h-3.5 w-3.5 shrink-0 transition-colors ${isActiveTab ? 'text-accent' : 'text-ink-3'}`} />
+                <span className="truncate">{tab.label}</span>
+                {count > 0 && (
+                  <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent/20 px-1 text-[9px] font-semibold tabular-nums text-accent-strong">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
+      </div>
+
+      {/* Context bar: plain-language description + add note */}
+      <div className="flex shrink-0 items-center justify-between gap-2 bg-gradient-to-b from-white/[0.03] to-transparent px-3 py-2">
+        <p className="flex min-w-0 items-start gap-1.5 text-[11px] leading-snug text-ink-2">
+          <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent/70" aria-hidden="true" />
+          <span className="min-w-0">{showHelp ? 'Quick guide to every tool and shortcut.' : activeTabMeta.hint}</span>
+        </p>
         <button
           type="button"
-          onClick={() => setMode(mode === 'annotate' ? 'inspect' : 'annotate')}
-          title={mode === 'annotate' ? 'Switch to Inspect mode' : 'Switch to Annotate mode (or Shift+Click)'}
-          className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition-all ${
+          onClick={() => {
+            setShowHelp(false);
+            setMode(mode === 'annotate' ? 'inspect' : 'annotate');
+          }}
+          title={mode === 'annotate' ? 'Stop adding notes' : 'Add a note · or Shift+Click any element'}
+          aria-pressed={mode === 'annotate'}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
             mode === 'annotate'
-              ? 'bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/40'
-              : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+              ? 'border-accent/45 bg-accent/15 text-accent-strong'
+              : 'border-line bg-white/[0.04] text-ink-2 hover:border-line-strong hover:text-ink'
           }`}
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
+          <span>{mode === 'annotate' ? 'Adding notes' : 'Add note'}</span>
         </button>
       </div>
 
+      {showGrid && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-white/[0.02] px-3 py-1.5">
+          <span className="ui-label flex items-center gap-1.5">
+            <LayoutGrid className="h-3 w-3 text-accent" />
+            Grid color
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setGridColor(null)}
+              title="Auto contrast — adapts to any background"
+              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                gridColor === null
+                  ? 'border-accent/45 bg-accent/15 text-accent-strong'
+                  : 'border-line bg-white/[0.03] text-ink-2 hover:text-ink'
+              }`}
+            >
+              Auto
+            </button>
+            {['#7fb2ff', '#ffffff', '#0b0b0d', '#fb7185', '#5bd98f', '#f2c14e'].map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => setGridColor(color)}
+                title={`Grid color ${color}`}
+                aria-label={`Grid color ${color}`}
+                className={`h-4 w-4 rounded-full ring-1 transition-transform hover:scale-110 ${
+                  gridColor === color ? 'ring-2 ring-ink ring-offset-1 ring-offset-panel' : 'ring-line-strong'
+                }`}
+                style={{ backgroundColor: color }}
+              />
+            ))}
+            <label
+              className="relative flex h-5 w-5 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-line bg-well text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+              title="Pick a custom grid color"
+            >
+              <Pipette className="h-2.5 w-2.5" />
+              <input
+                type="color"
+                value={gridColor ?? '#7fb2ff'}
+                onChange={(e) => setGridColor(e.target.value)}
+                aria-label="Pick a custom grid color"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
       {/* Body */}
-      <div className="max-h-[calc(100vh-120px)] space-y-2.5 overflow-y-auto p-3.5">
-        {activeTab === 'review' ? (
-          <div className="space-y-2.5">
+      <div ref={bodyRef} className="ui-scroll-body min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3">
+        {showHelp ? (
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 rounded-lg bg-white/5 p-0.5 text-[10px]">
+              <div>
+                <div className="text-[13px] font-semibold tracking-tight text-ink">How to use UI Context</div>
+                <div className="text-[11px] text-ink-2">Inspect any element on a page, then copy or save what you need.</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHelp(false)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-white/[0.04] px-2 py-1 text-[11px] text-ink-2 hover:text-ink"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                Back
+              </button>
+            </div>
+
+            <div className="ui-surface space-y-2.5 p-3">
+              <div className="ui-label">What each tab shows</div>
+              {[
+                ['Element', 'Font, size, colors, spacing, contrast, classes and the source file of the selected element.'],
+                ['Spacing', 'A visual box-model diagram plus computed layout properties.'],
+                ['Page scan', 'Lists every font, text size, color and SVG used on the page. SVGs can be downloaded.'],
+                ['Notes', 'Numbered feedback notes with screenshots. Copy them as a prompt for a developer or AI tool.'],
+              ].map(([title, body]) => (
+                <div key={title} className="text-[11px] leading-relaxed">
+                  <span className="font-semibold text-ink">{title}</span>
+                  <span className="text-ink-2"> — {body}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="ui-surface space-y-2.5 p-3">
+              <div className="ui-label">Tools in the header</div>
+              {[
+                ['Layout grid', 'Overlay a 12 / 8 / 4 column responsive grid.'],
+                ['Pick a color', 'Use the browser eyedropper and copy the hex value.'],
+                ['Pause picking', 'Stop selecting elements so you can scroll and click the page normally.'],
+                ['Lock selection', 'Keep the current element selected while you move around.'],
+                ['Collapse panel', 'Shrink the panel to a small pill; click it again to reopen.'],
+              ].map(([title, body]) => (
+                <div key={title} className="text-[11px] leading-relaxed">
+                  <span className="font-semibold text-ink">{title}</span>
+                  <span className="text-ink-2"> — {body}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="ui-surface space-y-2 p-3">
+              <div className="ui-label">Shortcuts</div>
+              {[
+                ['Alt + I', 'Open or close the inspector'],
+                ['Alt + P', 'Pause or resume picking'],
+                ['Click', 'Lock or unlock the hovered element'],
+                ['↑ / ↓', 'Move to parent or child while locked'],
+                ['Alt', 'Hold to measure distance to the parent'],
+                ['Shift + Click', 'Add a note to any element'],
+                ['Esc', 'Unlock, cancel or close'],
+              ].map(([keys, action]) => (
+                <div key={keys} className="flex items-center justify-between gap-3 text-[11px]">
+                  <span className="text-ink-2">{action}</span>
+                  <kbd className="ui-kbd shrink-0">{keys}</kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : activeTab === 'review' ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center rounded-lg border border-line bg-raised p-0.5">
                 {(['agent', 'concise', 'json'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
                     onClick={() => setPromptFormat(fmt)}
-                    className={`rounded-md px-2 py-1 capitalize transition ${
+                    className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
                       promptFormat === fmt
-                        ? 'bg-indigo-500/30 text-indigo-200'
-                        : 'text-zinc-400 hover:text-zinc-200'
+                        ? 'bg-white/[0.09] text-ink'
+                        : 'text-ink-3 hover:text-ink-2'
                     }`}
+                    title={`Copy notes as ${FORMAT_LABELS[fmt]}`}
                   >
-                    {fmt}
+                    {FORMAT_LABELS[fmt]}
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-1.5">
-                {annotations.length > 0 && (
-                  <>
-                    <CopyButton
-                      label="Copy Prompt"
-                      text={formatAnnotationsPrompt(annotations, { format: promptFormat })}
-                    />
-                    <button
-                      type="button"
-                      onClick={handleResetDocument}
-                      className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
-                      title="Clear all annotations"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
+              {annotations.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <CopyButton
+                    label="Copy prompt"
+                    text={formatAnnotationsPrompt(annotations, { format: promptFormat })}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleResetDocument}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-bad/15 hover:text-bad"
+                    title="Clear all notes on this page"
+                    aria-label="Clear all notes on this page"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {annotations.length > 0 && (
-              <pre className="max-h-28 overflow-auto rounded-xl border border-white/10 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-zinc-300">
+              <pre className="max-h-28 overflow-auto rounded-xl border border-line bg-canvas/70 p-2.5 font-mono text-[10px] leading-relaxed text-ink-2">
                 {formatAnnotationsPrompt(annotations, { format: promptFormat })}
               </pre>
             )}
 
             {annotations.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-5 text-center text-xs text-zinc-400">
-                Click the <MessageSquarePlus className="mx-0.5 inline h-3.5 w-3.5 text-rose-300" /> button (or{' '}
-                <kbd className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px] text-zinc-200">
-                  Shift+Click
-                </kbd>{' '}
-                any element) to add numbered review notes.
+              <div className="rounded-xl border border-dashed border-line-strong bg-white/[0.02] px-4 py-6 text-center">
+                <span className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-accent/12 text-accent">
+                  <StickyNote className="h-4 w-4" />
+                </span>
+                <div className="text-[12px] font-medium text-ink">No notes yet</div>
+                <p className="mx-auto mt-1 max-w-[260px] text-[11px] leading-relaxed text-ink-2">
+                  Click <span className="font-medium text-ink">Add note</span>, or{' '}
+                  <kbd className="ui-kbd">Shift</kbd> + click any element to write feedback. Copy all notes
+                  as a ready-to-send prompt.
+                </p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -547,36 +805,34 @@ export function InspectorHUD() {
                         const el = resolveAnnotationElement(ann);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}
-                      className={`cursor-pointer rounded-xl border p-2.5 transition ${
+                      className={`cursor-pointer rounded-xl border p-2.5 transition-colors ${
                         isSelected
-                          ? 'border-indigo-400/50 bg-indigo-500/10'
-                          : 'border-white/10 bg-white/[0.03] hover:border-white/20'
+                          ? 'border-accent/45 bg-accent/[0.07]'
+                          : 'border-line bg-raised hover:border-line-strong'
                       }`}
                     >
                       <div className="mb-1.5 flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/30 text-[10px] font-bold text-indigo-200">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-semibold tabular-nums text-accent-strong">
                             {ann.index}
                           </span>
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-zinc-300">
+                          <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-ink-2">
                             {ann.intent}
                           </span>
                           {ann.priority && (
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
                                 ann.priority === 'blocking'
-                                  ? 'bg-rose-500/20 text-rose-300'
+                                  ? 'bg-bad/15 text-bad'
                                   : ann.priority === 'major'
-                                  ? 'bg-amber-500/20 text-amber-300'
-                                  : 'bg-slate-600/45 text-slate-200'
+                                  ? 'bg-warn/15 text-warn'
+                                  : 'bg-white/[0.06] text-ink-2'
                               }`}
                             >
                               {ann.priority}
                             </span>
                           )}
-                          <span className="truncate font-mono text-[11px] text-zinc-300">
-                            {label}
-                          </span>
+                          <span className="truncate font-mono text-[10px] text-ink-2">{label}</span>
                         </div>
                         <div className="flex shrink-0 items-center gap-0.5">
                           <button
@@ -587,16 +843,17 @@ export function InspectorHUD() {
                                 reselectAnnotationId === ann.id ? null : ann.id
                               );
                             }}
-                            className={`rounded p-1 transition ${
+                            className={`rounded-md p-1 transition-colors ${
                               reselectAnnotationId === ann.id
-                                ? 'bg-indigo-500/30 text-indigo-300'
-                                : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-200'
+                                ? 'bg-accent/20 text-accent-strong'
+                                : 'text-ink-3 hover:bg-white/[0.07] hover:text-ink'
                             }`}
                             title={
                               reselectAnnotationId === ann.id
-                                ? 'Click any element on page to rebind…'
-                                : 'Re-select element on page'
+                                ? 'Click any element on the page to attach this note'
+                                : 'Move this note to another element'
                             }
+                            aria-label="Move this note to another element"
                           >
                             <Crosshair className="h-3 w-3" />
                           </button>
@@ -606,8 +863,9 @@ export function InspectorHUD() {
                               e.stopPropagation();
                               removeAnnotation(ann.id);
                             }}
-                            className="rounded p-1 text-zinc-500 hover:bg-white/10 hover:text-rose-300"
+                            className="rounded-md p-1 text-ink-3 transition-colors hover:bg-white/[0.07] hover:text-bad"
                             title="Delete note"
+                            aria-label="Delete note"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -618,16 +876,18 @@ export function InspectorHUD() {
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => updateAnnotation(ann.id, { comment: e.target.value })}
                         rows={2}
-                        className="w-full resize-none rounded-lg border border-white/10 bg-black/30 p-1.5 text-[11px] text-zinc-100 focus:border-indigo-400 focus:outline-none"
+                        aria-label={`Note ${ann.index}`}
+                        placeholder="Write your note…"
+                        className="w-full resize-none rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[11px] leading-relaxed text-ink placeholder:text-ink-3 focus:border-accent/60 focus:outline-none"
                       />
                       {ann.screenshotDataUrl && (
-                        <div className="group relative mt-1.5 overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                        <div className="group relative mt-2 overflow-hidden rounded-lg border border-line bg-canvas">
                           <img
                             src={ann.screenshotDataUrl}
-                            alt={`Annotation #${ann.index} snap`}
+                            alt={`Screenshot for note ${ann.index}`}
                             className="max-h-28 w-full object-contain"
                           />
-                          <div className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-90">
+                          <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
                             <button
                               type="button"
                               onClick={async (e) => {
@@ -648,17 +908,17 @@ export function InspectorHUD() {
                                     new ClipboardItemCtor({ 'image/png': blob }),
                                   ]);
                                   setCopiedImageId(ann.id);
-                                  showToast('Image Copied ✓');
+                                  showToast('Image copied');
                                   setTimeout(() => setCopiedImageId(null), 1500);
                                 } catch {
-                                  showToast('Could not copy image', '#f43f5e');
+                                  showToast('Could not copy image', '#fb7185');
                                 }
                               }}
-                              className="flex items-center gap-1 rounded-md border border-white/15 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] text-zinc-200 shadow hover:bg-zinc-800"
-                              title="Copy image to clipboard"
+                              className="flex items-center gap-1 rounded-md border border-line bg-panel/90 px-1.5 py-0.5 text-[10px] text-ink shadow-sm backdrop-blur hover:bg-well"
+                              title="Copy screenshot to clipboard"
                             >
                               {copiedImageId === ann.id ? (
-                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                <Check className="h-2.5 w-2.5 text-good" />
                               ) : (
                                 <Copy className="h-2.5 w-2.5" />
                               )}
@@ -674,13 +934,14 @@ export function InspectorHUD() {
                                   `ui-context-snap-${ann.index}.png`
                                 ).then((ok) =>
                                   showToast(
-                                    ok ? 'PNG Saved to Downloads/UI-Context-Inspector ✓' : 'Download Failed',
-                                    ok ? '#34d399' : '#f43f5e'
+                                    ok ? 'PNG saved to Downloads/UI-Context-Inspector' : 'Download failed',
+                                    ok ? '#58d68d' : '#fb7185'
                                   )
                                 );
                               }}
-                              className="rounded-md border border-white/15 bg-zinc-950/90 p-1 text-zinc-200 shadow hover:bg-zinc-800"
-                              title="Download PNG"
+                              className="rounded-md border border-line bg-panel/90 p-1 text-ink shadow-sm backdrop-blur hover:bg-well"
+                              title="Download screenshot as PNG"
+                              aria-label="Download screenshot as PNG"
                             >
                               <Download className="h-2.5 w-2.5" />
                             </button>
@@ -694,124 +955,163 @@ export function InspectorHUD() {
             )}
           </div>
         ) : activeTab === 'audit' ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-zinc-400">
-                Scan page fonts, sizes, colors &amp; DOM weight
-              </span>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] leading-snug text-ink-2">
+                Results appear below. Nothing leaves your browser.
+              </p>
               <button
                 type="button"
                 onClick={() => setAuditResult(runPageAudit())}
-                className="rounded-md bg-indigo-500/20 px-2.5 py-1 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-400/30 hover:bg-indigo-500/30"
+                className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-canvas transition-colors hover:bg-accent-strong active:scale-[0.98]"
               >
-                Scan Page
+                {auditResult ? 'Scan again' : 'Scan page'}
               </button>
             </div>
             {auditResult && (
-              <div className="space-y-2 rounded-lg bg-zinc-900/80 p-2.5 ring-1 ring-zinc-800">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">Total DOM Nodes</span>
-                  <span className="font-mono tabular-nums text-zinc-200">
-                    {auditResult.totalNodes}
-                  </span>
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    ['DOM nodes', auditResult.totalNodes],
+                    ['Fonts', auditResult.fonts.length],
+                    ['Colors', auditResult.colors.length],
+                  ].map(([label, count]) => (
+                    <div key={String(label)} className="ui-surface px-2.5 py-2">
+                      <div className="ui-label truncate">{label}</div>
+                      <div className="mt-0.5 font-mono text-[15px] font-semibold tabular-nums text-ink">
+                        {count}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                    Fonts ({auditResult.fonts.length})
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {auditResult.fonts.map((f) => (
-                      <span key={f} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-200">
-                        {f}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                    Font Sizes ({auditResult.fontSizes.length})
-                  </div>
-                  <div className="flex flex-wrap gap-1 font-mono">
-                    {auditResult.fontSizes.map((s) => (
-                      <span key={s} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                        {s}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                    Colors ({auditResult.colors.length})
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {auditResult.colors.map((c) => (
-                      <span
-                        key={c}
-                        title={c}
-                        className="h-4 w-4 rounded-sm ring-1 ring-white/20"
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </div>
-                </div>
-                {auditResult.loadedFonts.length > 0 && (
+                <div className="ui-surface space-y-3 p-3">
                   <div>
-                    <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                      Loaded @font-face ({auditResult.loadedFonts.length})
-                    </div>
+                    <div className="ui-label mb-1.5">Fonts — click to copy</div>
                     <div className="flex flex-wrap gap-1">
-                      {auditResult.loadedFonts.map((f) => (
-                        <span key={f} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                          {f}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {auditResult.svgs.length > 0 && (
-                  <div>
-                    <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                      SVG Assets ({auditResult.svgs.length})
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {auditResult.svgs.map((svg, svgIndex) => (
+                      {auditResult.fonts.map((f) => (
                         <button
-                          key={`${svg.id}-${svgIndex}`}
+                          key={f}
                           type="button"
-                          onClick={() => {
-                            const blob = new Blob([svg.markup], { type: 'image/svg+xml' });
-                            const url = URL.createObjectURL(blob);
-                            const safeId =
-                              (svg.id || 'asset')
-                                .replace(/[^a-zA-Z0-9._-]/g, '-')
-                                .slice(0, 80) || 'asset';
-                            const a = document.createElement('a');
-                            a.href = url;
-                            a.download = `${safeId}.svg`;
-                            a.rel = 'noopener';
-                            (document.body ?? document.documentElement).appendChild(a);
-                            a.click();
-                            a.remove();
-                            setTimeout(() => URL.revokeObjectURL(url), 1000);
-                          }}
-                          className="inline-flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-200 hover:bg-zinc-700"
+                          onClick={() => void copyValue(f, 'font family')}
+                          title={`Copy ${f}`}
+                          className="ui-chip-btn"
                         >
-                          <Download className="h-2.5 w-2.5 text-indigo-300" />
-                          {svg.id}
+                          {f}
                         </button>
                       ))}
                     </div>
                   </div>
-                )}
+                  <div>
+                    <div className="ui-label mb-1.5">Text sizes — click to copy</div>
+                    <div className="flex flex-wrap gap-1 font-mono">
+                      {auditResult.fontSizes.map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => void copyValue(size, 'font size')}
+                          title={`Copy ${size}`}
+                          className="ui-chip-btn tabular-nums"
+                        >
+                          {size}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="ui-label mb-1.5">Colors — click to copy</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {auditResult.colors.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => void copyValue(c, 'color')}
+                          title={`Copy ${c}`}
+                          aria-label={`Copy color ${c}`}
+                          className="h-6 w-6 rounded-lg ring-1 ring-line-strong transition-transform hover:scale-110 active:scale-95"
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  {auditResult.loadedFonts.length > 0 && (
+                    <div>
+                      <div className="ui-label mb-1.5">Loaded @font-face ({auditResult.loadedFonts.length})</div>
+                      <div className="flex flex-wrap gap-1">
+                        {auditResult.loadedFonts.map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => void copyValue(f, 'font file')}
+                            title={`Copy ${f}`}
+                            className="ui-chip-btn"
+                          >
+                            {f}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {auditResult.svgs.length > 0 && (
+                    <div>
+                      <div className="ui-label mb-1.5">SVG graphics — click to download ({auditResult.svgs.length})</div>
+                      <div className="flex flex-wrap gap-1">
+                        {auditResult.svgs.map((svg, svgIndex) => (
+                          <button
+                            key={`${svg.id}-${svgIndex}`}
+                            type="button"
+                            onClick={() => {
+                              const blob = new Blob([svg.markup], { type: 'image/svg+xml' });
+                              const url = URL.createObjectURL(blob);
+                              const safeId =
+                                (svg.id || 'asset')
+                                  .replace(/[^a-zA-Z0-9._-]/g, '-')
+                                  .slice(0, 80) || 'asset';
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `${safeId}.svg`;
+                              a.rel = 'noopener';
+                              (document.body ?? document.documentElement).appendChild(a);
+                              a.click();
+                              a.remove();
+                              setTimeout(() => URL.revokeObjectURL(url), 1000);
+                            }}
+                            className="ui-chip-btn font-mono"
+                            title={`Download ${svg.id}.svg`}
+                          >
+                            <Download className="h-2.5 w-2.5 text-accent" />
+                            {svg.id}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            {!auditResult && (
+              <div className="rounded-xl border border-dashed border-line-strong bg-white/[0.02] px-4 py-6 text-center">
+                <span className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-accent/12 text-accent">
+                  <ScanSearch className="h-4 w-4" />
+                </span>
+                <div className="text-[12px] font-medium text-ink">Scan this page</div>
+                <p className="mx-auto mt-1 max-w-[260px] text-[11px] leading-relaxed text-ink-2">
+                  Find every font family, text size, color and SVG graphic used on the page.
+                </p>
               </div>
             )}
           </div>
         ) : !context ? (
-          <p className="py-4 text-center text-zinc-400">
-            Hover any element to inspect. Click to lock.
-          </p>
+          <div className="rounded-xl border border-dashed border-line-strong bg-white/[0.02] px-4 py-8 text-center">
+            <span className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-accent/12 text-accent">
+              <MousePointer2 className="h-4 w-4" />
+            </span>
+            <div className="text-[12px] font-medium text-ink">Hover over any element</div>
+            <p className="mx-auto mt-1 max-w-[260px] text-[11px] leading-relaxed text-ink-2">
+              Move your pointer over the page to preview it, then click to lock the selection.
+            </p>
+          </div>
         ) : activeTab === 'layout' ? (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <BoxModelDiagram
               width={context.width}
               height={context.height}
@@ -819,171 +1119,189 @@ export function InspectorHUD() {
               border={context.layoutStyles.border}
               padding={context.padding}
             />
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-900/80 p-2.5 text-[11px] ring-1 ring-zinc-800">
-              <div>
-                <span className="text-zinc-500">display:</span>{' '}
-                <span className="font-mono text-indigo-300">{context.layoutStyles.display}</span>
+            <div>
+              <div className="ui-label mb-1.5">Computed layout</div>
+              <div className="ui-surface divide-y divide-line">
+                {[
+                  ['display', context.layoutStyles.display, true],
+                  ['position', context.layoutStyles.position, false],
+                  ['z-index', context.layoutStyles.zIndex, false],
+                  ['overflow', context.layoutStyles.overflow, false],
+                  ['border radius', context.layoutStyles.borderRadius, false],
+                  ...(context.layoutStyles.flexDirection
+                    ? [['flex direction', context.layoutStyles.flexDirection, false]]
+                    : []),
+                  ...(context.layoutStyles.flexWrap
+                    ? [['flex wrap', context.layoutStyles.flexWrap, false]]
+                    : []),
+                  ...(context.layoutStyles.gap && context.layoutStyles.gap !== 'normal'
+                    ? [['gap', context.layoutStyles.gap, false]]
+                    : []),
+                  ...(context.layoutStyles.justifyContent
+                    ? [
+                        [
+                          'justify / align',
+                          `${context.layoutStyles.justifyContent} / ${context.layoutStyles.alignItems}`,
+                          false,
+                        ],
+                      ]
+                    : []),
+                  ...(context.layoutStyles.gridTemplateColumns
+                    ? [['grid columns', context.layoutStyles.gridTemplateColumns, false]]
+                    : []),
+                  ...(context.layoutStyles.boxShadow && context.layoutStyles.boxShadow !== 'none'
+                    ? [['box shadow', context.layoutStyles.boxShadow, false]]
+                    : []),
+                  ...(context.layoutStyles.opacity && context.layoutStyles.opacity !== '1'
+                    ? [['opacity', context.layoutStyles.opacity, false]]
+                    : []),
+                  ...(context.layoutStyles.transition
+                    ? [['transition', context.layoutStyles.transition, false]]
+                    : []),
+                  ...(context.layoutStyles.animation
+                    ? [['animation', context.layoutStyles.animation, false]]
+                    : []),
+                ].map(([label, value, highlight]) => (
+                  <div key={String(label)} className="flex items-center justify-between gap-3 px-2.5 py-1.5 text-[11px]">
+                    <span className="shrink-0 text-ink-2">{label}</span>
+                    <span
+                      className={`truncate font-mono ${highlight ? 'text-accent-strong' : 'text-ink'}`}
+                      title={String(value)}
+                    >
+                      {value}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div>
-                <span className="text-zinc-500">position:</span>{' '}
-                <span className="font-mono text-zinc-200">{context.layoutStyles.position}</span>
-              </div>
-              <div>
-                <span className="text-zinc-500">z-index:</span>{' '}
-                <span className="font-mono text-zinc-200">{context.layoutStyles.zIndex}</span>
-              </div>
-              <div>
-                <span className="text-zinc-500">overflow:</span>{' '}
-                <span className="font-mono text-zinc-200">{context.layoutStyles.overflow}</span>
-              </div>
-              {context.layoutStyles.flexDirection && (
-                <div>
-                  <span className="text-zinc-500">direction:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.flexDirection}</span>
-                </div>
-              )}
-              {context.layoutStyles.flexWrap && (
-                <div>
-                  <span className="text-zinc-500">wrap:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.flexWrap}</span>
-                </div>
-              )}
-              {context.layoutStyles.gap && context.layoutStyles.gap !== 'normal' && (
-                <div>
-                  <span className="text-zinc-500">gap:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.gap}</span>
-                </div>
-              )}
-              {context.layoutStyles.justifyContent && (
-                <div className="col-span-2 truncate">
-                  <span className="text-zinc-500">justify / align:</span>{' '}
-                  <span className="font-mono text-zinc-200">
-                    {context.layoutStyles.justifyContent} / {context.layoutStyles.alignItems}
+            </div>
+            <div>
+              <div className="ui-label mb-1.5">Spacing values</div>
+              <div className="ui-surface grid grid-cols-2 gap-x-3 gap-y-1.5 px-2.5 py-2 text-[11px]">
+                <div className="col-span-2 flex justify-between">
+                  <span className="text-ink-2">Margin</span>
+                  <span className="font-mono tabular-nums text-ink">
+                    {context.margin.top} {context.margin.right} {context.margin.bottom} {context.margin.left}
                   </span>
                 </div>
-              )}
-              <div className="col-span-2 truncate">
-                <span className="text-zinc-500">radius:</span>{' '}
-                <span className="font-mono text-zinc-200">{context.layoutStyles.borderRadius}</span>
-              </div>
-              {context.layoutStyles.gridTemplateColumns && (
-                <div className="col-span-2 truncate">
-                  <span className="text-zinc-500">grid-template-columns:</span>{' '}
-                  <span className="font-mono text-zinc-200">
-                    {context.layoutStyles.gridTemplateColumns}
+                <div className="col-span-2 flex justify-between">
+                  <span className="text-ink-2">Padding</span>
+                  <span className="font-mono tabular-nums text-ink">
+                    {context.padding.top} {context.padding.right} {context.padding.bottom} {context.padding.left}
                   </span>
                 </div>
-              )}
-              {context.layoutStyles.boxShadow !== 'none' && (
-                <div className="col-span-2 truncate">
-                  <span className="text-zinc-500">box-shadow:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.boxShadow}</span>
-                </div>
-              )}
-              {context.layoutStyles.opacity !== '1' && (
-                <div>
-                  <span className="text-zinc-500">opacity:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.opacity}</span>
-                </div>
-              )}
-              {context.layoutStyles.transition && (
-                <div className="col-span-2 truncate">
-                  <span className="text-zinc-500">transition:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.transition}</span>
-                </div>
-              )}
-              {context.layoutStyles.animation && (
-                <div className="col-span-2 truncate">
-                  <span className="text-zinc-500">animation:</span>{' '}
-                  <span className="font-mono text-zinc-200">{context.layoutStyles.animation}</span>
-                </div>
-              )}
+              </div>
             </div>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-2">
-              <div className="truncate font-mono text-sm font-semibold text-indigo-300">
-                &lt;{context.tag}&gt;
-                {context.id && <span className="text-amber-300">#{context.id}</span>}
+            <div className="relative overflow-hidden rounded-xl border border-accent/20 bg-gradient-to-br from-accent/[0.13] via-white/[0.02] to-transparent p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-mono text-[14px] font-semibold tracking-tight text-ink">
+                      &lt;{context.tag}&gt;
+                      {context.id && <span className="text-accent-strong">#{context.id}</span>}
+                    </span>
+                    {isMeaningfulComponentName(context.componentName, context.filePath) && (
+                      <span className="ui-hide-narrow shrink-0 truncate rounded-md bg-accent/15 px-1.5 py-0.5 font-mono text-[9.5px] text-accent-strong ring-1 ring-accent/25">
+                        &lt;{context.componentName} /&gt;
+                      </span>
+                    )}
+                  </div>
+                  {context.breadcrumb.length > 1 && (
+                    <div
+                      className="mt-1 truncate font-mono text-[10px] text-ink-3"
+                      title={context.breadcrumb.join(' › ')}
+                    >
+                      {context.breadcrumb.join(' › ')}
+                    </div>
+                  )}
+                  {context.textSnippet && (
+                    <div className="mt-1.5 truncate text-[11px] italic text-ink-2" title={context.textSnippet}>
+                      “{context.textSnippet}”
+                    </div>
+                  )}
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <span className="rounded-md border border-line bg-black/25 px-2 py-0.5 font-mono text-[10px] tabular-nums text-ink-2">
+                    {context.width} × {context.height}
+                  </span>
+                </div>
               </div>
-              <span className="tabular-nums text-[11px] text-zinc-400">
-                Width × Height: {context.width}×{context.height}px
-              </span>
             </div>
 
-            {context.breadcrumb.length > 1 && (
-              <div className="truncate font-mono text-[10px] text-zinc-500">
-                {context.breadcrumb.join(' › ')}
-              </div>
-            )}
-
-
-
-            {context.classes.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {context.classes.slice(0, 6).map((cls) => (
-                  <span
-                    key={cls}
-                    className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
-                  >
-                    .{cls}
-                  </span>
-                ))}
-                {context.classes.length > 6 && (
-                  <span className="text-[10px] text-zinc-500">
-                    +{context.classes.length - 6} more
-                  </span>
+            <div>
+              <div className="ui-label mb-1.5">Appearance</div>
+              <div className="ui-surface grid grid-cols-2 gap-x-3 gap-y-2.5 p-3">
+                <button
+                  type="button"
+                  onClick={() => void copyValue(context.fontFamily, 'font family')}
+                  className="group min-w-0 rounded-lg text-left"
+                  title="Click to copy font family"
+                >
+                  <div className="ui-label transition-colors group-hover:text-ink-2">Font</div>
+                  <div className="truncate text-[11px] font-medium text-ink group-hover:text-accent-strong">
+                    {context.fontFamily}
+                  </div>
+                </button>
+                <div className="min-w-0">
+                  <div className="ui-label">Size / weight</div>
+                  <div className="truncate text-[11px] tabular-nums text-ink">
+                    {formatPxWithRem(context.fontSize)} · {context.fontWeight}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyValue(context.color, 'text color')}
+                  className="group min-w-0 rounded-lg text-left"
+                  title="Click to copy text color"
+                >
+                  <div className="ui-label transition-colors group-hover:text-ink-2">Text color</div>
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-ink">
+                    <span
+                      className="inline-block h-4 w-4 shrink-0 rounded-md ring-1 ring-line-strong transition-transform group-hover:scale-110"
+                      style={{ backgroundColor: context.color }}
+                    />
+                    <span className="truncate group-hover:text-accent-strong">{context.color}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copyValue(context.backgroundColor, 'background color')}
+                  className="group min-w-0 rounded-lg text-left"
+                  title="Click to copy background color"
+                >
+                  <div className="ui-label transition-colors group-hover:text-ink-2">Background</div>
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-ink">
+                    <span
+                      className="inline-block h-4 w-4 shrink-0 rounded-md ring-1 ring-line-strong transition-transform group-hover:scale-110"
+                      style={{ backgroundColor: context.backgroundColor }}
+                    />
+                    <span className="truncate group-hover:text-accent-strong">{context.backgroundColor}</span>
+                  </div>
+                </button>
+                <div className="col-span-2 min-w-0">
+                  <div className="ui-label">Line height</div>
+                  <div className="text-[11px] tabular-nums text-ink">{context.lineHeight}</div>
+                </div>
+                {context.cssTokens && context.cssTokens.length > 0 && (
+                  <div className="col-span-2 flex flex-wrap items-center gap-1">
+                    <span className="ui-label mr-1">Tokens</span>
+                    {context.cssTokens.map((tok) => (
+                      <button
+                        key={tok}
+                        type="button"
+                        onClick={() => void copyValue(tok, 'token')}
+                        title="Click to copy token name"
+                        className="rounded-md bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent-strong ring-1 ring-accent/20 transition-colors hover:bg-accent/20"
+                      >
+                        {tok}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-900/80 p-2.5 ring-1 ring-zinc-800">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">Font</div>
-                <div className="truncate font-medium text-zinc-200">{context.fontFamily}</div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">Size / Weight</div>
-                <div className="tabular-nums text-zinc-200">
-                  {formatPxWithRem(context.fontSize)} · {context.fontWeight}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">Color</div>
-                <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-200">
-                  <span
-                    className="inline-block h-2.5 w-2.5 rounded-sm ring-1 ring-white/20"
-                    style={{ backgroundColor: context.color }}
-                  />
-                  {context.color}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">Background</div>
-                <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-200">
-                  <span
-                    className="inline-block h-2.5 w-2.5 rounded-sm ring-1 ring-white/20"
-                    style={{ backgroundColor: context.backgroundColor }}
-                  />
-                  {context.backgroundColor}
-                </div>
-              </div>
             </div>
-
-            {context.cssTokens && context.cssTokens.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] text-zinc-500">Tokens:</span>
-                {context.cssTokens.map((tok) => (
-                  <span
-                    key={tok}
-                    className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 ring-1 ring-indigo-400/20"
-                  >
-                    {tok}
-                  </span>
-                ))}
-              </div>
-            )}
 
             {selectedElement && (() => {
               const meta = {
@@ -1014,51 +1332,62 @@ export function InspectorHUD() {
 
               if (!classesText) return null;
               return (
-                <div className="flex items-center justify-between gap-2 rounded-md bg-zinc-900/70 px-2 py-1 ring-1 ring-zinc-800">
-                  <span
-                    className="truncate font-mono text-[10px] text-emerald-300"
-                    title={isParent ? `Parent classes: ${classesText}` : classesText}
-                  >
-                    {isParent ? `^ ${classesText}` : classesText}
-                  </span>
-                  <CopyButton text={classesText} label={isParent ? 'Parent Classes' : 'Classes'} />
+                <div className="ui-surface flex items-center justify-between gap-2 px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="ui-label">{isParent ? 'Parent classes' : 'Classes'}</div>
+                    <div
+                      className="truncate font-mono text-[10px] text-ink-2"
+                      title={classesText}
+                    >
+                      {classesText}
+                    </div>
+                  </div>
+                  <CopyButton text={classesText} label="Copy" />
                 </div>
               );
             })()}
 
             {context.a11y.contrastRatio !== null && (
-              <div className="space-y-1 rounded-md bg-zinc-900/60 px-2 py-1 text-[11px]">
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-400">WCAG Contrast</span>
+              <div className="ui-surface space-y-1 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ui-label">WCAG contrast</span>
                   <div className="flex items-center gap-1.5 tabular-nums">
-                    <span className="font-mono text-zinc-200">{context.a11y.contrastRatio}:1</span>
+                    <span className="font-mono text-[11px] text-ink">{context.a11y.contrastRatio}:1</span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                         context.a11y.wcagAA
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-rose-500/20 text-rose-300'
+                          ? 'bg-good/15 text-good'
+                          : 'bg-bad/15 text-bad'
                       }`}
                     >
                       {context.a11y.wcagAAA ? 'AAA' : context.a11y.wcagAA ? 'AA' : 'Fail'}
                     </span>
                   </div>
                 </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${
+                      context.a11y.wcagAA ? 'bg-good' : 'bg-bad'
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.max(4, (context.a11y.contrastRatio / 21) * 100))}%`,
+                    }}
+                  />
+                </div>
                 {context.a11y.issues.length > 0 && (
-                  <div className="text-[10px] text-rose-300">
-                    {context.a11y.issues.join(' · ')}
-                  </div>
+                  <div className="text-[10px] leading-snug text-bad">{context.a11y.issues.join(' · ')}</div>
                 )}
               </div>
             )}
 
             {context.layoutWarnings.length > 0 && (
-              <div className="space-y-1 rounded-md bg-amber-500/10 p-2 ring-1 ring-amber-400/25">
+              <div className="space-y-1.5 rounded-xl border border-warn/25 bg-warn/[0.07] px-2.5 py-2">
+                <div className="ui-label" data-tone="warn">Layout checks</div>
                 {context.layoutWarnings.map((w) => (
-                  <div key={w.id} className="flex items-start gap-1.5 text-[11px] text-amber-200">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                    <div>
-                      <span className="font-medium">{w.title}:</span>{' '}
-                      <span className="text-amber-200/80">{w.detail}</span>
+                  <div key={w.id} className="flex items-start gap-1.5 text-[11px] leading-snug">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
+                    <div className="text-ink-2">
+                      <span className="font-medium text-ink">{w.title}:</span> {w.detail}
                     </div>
                   </div>
                 ))}
@@ -1066,17 +1395,19 @@ export function InspectorHUD() {
             )}
 
             {context.assetInfo && (
-              <div className="flex items-center justify-between rounded-md bg-sky-500/10 px-2.5 py-1.5 ring-1 ring-sky-400/20">
-                <div className="text-[11px] text-sky-200">
-                  <span className="font-semibold uppercase">{context.assetInfo.kind}</span>
+              <div className="ui-surface flex items-center justify-between gap-2 px-2.5 py-2">
+                <div className="min-w-0 text-[11px] text-ink-2">
+                  <span className="font-semibold uppercase tracking-wide text-accent-strong">
+                    {context.assetInfo.kind}
+                  </span>
                   {context.assetInfo.kind === 'img' && (
-                    <span className="ml-2 font-mono text-[10px] text-sky-300/80">
-                      natural: {context.assetInfo.naturalWidth}×{context.assetInfo.naturalHeight}
+                    <span className="ml-2 font-mono text-[10px] text-ink-3">
+                      natural {context.assetInfo.naturalWidth}×{context.assetInfo.naturalHeight}
                     </span>
                   )}
                   {context.assetInfo.kind === 'svg' && context.assetInfo.viewBox && (
-                    <span className="ml-2 font-mono text-[10px] text-sky-300/80">
-                      viewBox: {context.assetInfo.viewBox}
+                    <span className="ml-2 font-mono text-[10px] text-ink-3">
+                      viewBox {context.assetInfo.viewBox}
                     </span>
                   )}
                 </div>
@@ -1086,61 +1417,14 @@ export function InspectorHUD() {
               </div>
             )}
 
-            {isLocked && selectedElement instanceof HTMLElement && liveTexts.length > 0 && !showTweaker && (
-              <div className="space-y-1.5 rounded-md bg-zinc-900/90 p-2 ring-1 ring-indigo-500/30">
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-indigo-300">
-                  <span>Live Text ({liveTexts.length})</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      editableTextNodesRef.current.forEach((item) => {
-                        item.node.textContent = item.original;
-                      });
-                      setLiveTexts(editableTextNodesRef.current.map((item) => item.original));
-                    }}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Reset
-                  </button>
-                </div>
-                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
-                  {liveTexts.map((txt, idx) => (
-                    <textarea
-                      key={idx}
-                      ref={(el) => {
-                        if (el) {
-                          el.style.height = 'auto';
-                          el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-                        }
-                      }}
-                      rows={liveTexts.length === 1 ? 2 : 1}
-                      value={txt}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      onKeyUp={(e) => e.stopPropagation()}
-                      onKeyPress={(e) => e.stopPropagation()}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const el = e.currentTarget;
-                        el.style.height = 'auto';
-                        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-                        setLiveTexts((prev) => prev.map((t, i) => (i === idx ? val : t)));
-                        const target = editableTextNodesRef.current[idx];
-                        if (target) target.node.textContent = val;
-                      }}
-                      placeholder={`Text #${idx + 1}...`}
-                      className="min-h-[38px] max-h-[160px] w-full resize-none overflow-y-auto rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] leading-relaxed text-zinc-100 ring-1 ring-zinc-700 transition focus:outline-none focus:ring-indigo-400"
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {showTweaker && selectedElement instanceof HTMLElement && (
-              <div className="space-y-1.5 rounded-md bg-zinc-900/90 p-2 ring-1 ring-indigo-500/30">
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-indigo-300">
-                  <span>Live Style Tweaker</span>
-                  <div className="flex items-center gap-1.5">
+            {isLocked && selectedElement instanceof HTMLElement && (
+              <div className="ui-surface space-y-2.5 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="ui-label" data-tone="accent">Preview edits</div>
+                    <div className="text-[10px] text-ink-3">Temporary — copy the CSS or reset to restore.</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -1165,8 +1449,8 @@ export function InspectorHUD() {
                         });
                         setLiveTexts(editableTextNodesRef.current.map((item) => item.original));
                       }}
-                      title="Reset inline styles"
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                      title="Reset changes on the page"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-[10px] text-ink-2 transition-colors hover:bg-white/[0.06] hover:text-ink"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Reset
@@ -1180,38 +1464,75 @@ export function InspectorHUD() {
                     />
                   </div>
                 </div>
+
                 <div className="grid grid-cols-3 gap-2">
-                  <label className="space-y-1">
-                    <span className="block text-[10px] text-zinc-400">Font Size</span>
+                  <label className="min-w-0 space-y-1">
+                    <span className="ui-label block">Font size</span>
                     <input
                       type="text"
                       placeholder={context.fontSize}
                       value={tweaks.fontSize ?? ''}
+                      title="Any CSS value works (px, rem, em, %, clamp…). Use ↑/↓ to adjust."
                       onChange={(e) => {
                         const val = e.target.value;
                         setTweaks((t) => ({ ...t, fontSize: val }));
                         selectedElement.style.fontSize = val;
                       }}
-                      className="w-full rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200 ring-1 ring-zinc-700 focus:outline-none focus:ring-indigo-400"
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const next = stepCssValue(
+                          tweaks.fontSize ?? '',
+                          context.fontSize,
+                          e.key === 'ArrowUp' ? 1 : -1
+                        );
+                        if (!next) return;
+                        setTweaks((t) => ({ ...t, fontSize: next }));
+                        selectedElement.style.fontSize = next;
+                      }}
+                      className="h-8 w-full rounded-lg border border-line bg-canvas px-2.5 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
                     />
                   </label>
-                  <label className="space-y-1">
-                    <span className="block text-[10px] text-zinc-400">Padding</span>
+                  <label className="min-w-0 space-y-1">
+                    <span className="ui-label block">Padding</span>
                     <input
                       type="text"
-                      placeholder={`${context.padding.top}px`}
+                      placeholder={(() => {
+                        const sides = [
+                          `${context.padding.top}px`,
+                          `${context.padding.right}px`,
+                          `${context.padding.bottom}px`,
+                          `${context.padding.left}px`,
+                        ];
+                        return sides.every((v) => v === sides[0]) ? sides[0] : sides.join(' ');
+                      })()}
                       value={tweaks.padding ?? ''}
+                      title="Any CSS value works (px, rem, %, 16px 24px…). Use ↑/↓ to adjust."
                       onChange={(e) => {
                         const val = e.target.value;
                         setTweaks((t) => ({ ...t, padding: val }));
                         selectedElement.style.padding = val;
                       }}
-                      className="w-full rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200 ring-1 ring-zinc-700 focus:outline-none focus:ring-indigo-400"
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const next = stepCssValue(
+                          tweaks.padding ?? '',
+                          `${context.padding.top}px`,
+                          e.key === 'ArrowUp' ? 1 : -1
+                        );
+                        if (!next) return;
+                        setTweaks((t) => ({ ...t, padding: next }));
+                        selectedElement.style.padding = next;
+                      }}
+                      className="h-8 w-full rounded-lg border border-line bg-canvas px-2.5 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
                     />
                   </label>
-                  <label className="space-y-1">
-                    <span className="block text-[10px] text-zinc-400">Text Color</span>
-                    <div className="flex items-center gap-1">
+                  <label className="min-w-0 space-y-1">
+                    <span className="ui-label block">Text color</span>
+                    <div className="flex h-8 w-full items-center gap-1 rounded-lg border border-line bg-canvas px-1 focus-within:border-line-strong">
                       <input
                         type="color"
                         value={
@@ -1224,15 +1545,30 @@ export function InspectorHUD() {
                           setTweaks((t) => ({ ...t, color: val }));
                           selectedElement.style.color = val;
                         }}
-                        className="h-6 w-6 shrink-0 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
+                        className="h-5 w-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
                         title="Pick color"
+                      />
+                      <input
+                        type="text"
+                        placeholder={context.color}
+                        value={tweaks.color ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTweaks((t) => ({ ...t, color: val }));
+                          selectedElement.style.color = val;
+                        }}
+                        className="h-full min-w-0 flex-1 bg-transparent px-0.5 font-mono text-[10px] text-ink placeholder:text-ink-3 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={async () => {
-                          const EyeDropperCtor = (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
+                          const EyeDropperCtor = (
+                            window as unknown as {
+                              EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> };
+                            }
+                          ).EyeDropper;
                           if (!EyeDropperCtor) {
-                            showToast('Eyedropper not supported', '#f43f5e');
+                            showToast('Color picker is not supported in this browser', '#fb7185');
                             return;
                           }
                           setColorPickerActive(true);
@@ -1248,34 +1584,26 @@ export function InspectorHUD() {
                             setColorPickerActive(false);
                           }
                         }}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-950 text-zinc-400 transition-colors hover:border-indigo-400 hover:text-zinc-100"
-                        title="Eyedropper Color Picker"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-white/[0.08] hover:text-ink"
+                        title="Pick a color from the page"
+                        aria-label="Pick a color from the page"
                       >
                         <Pipette className="h-3 w-3" />
                       </button>
-                      <input
-                        type="text"
-                        placeholder={context.color}
-                        value={tweaks.color ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setTweaks((t) => ({ ...t, color: val }));
-                          selectedElement.style.color = val;
-                        }}
-                        className="w-full rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200 ring-1 ring-zinc-700 focus:outline-none focus:ring-indigo-400"
-                      />
                     </div>
                   </label>
                 </div>
+
                 {liveTexts.length > 0 && (
-                  <div className="space-y-1 pt-0.5">
-                    <span className="block text-[10px] text-zinc-400">Live Text ({liveTexts.length})</span>
-                    <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                  <div className="space-y-1.5 pt-0.5">
+                    <span className="ui-label block">Text ({liveTexts.length})</span>
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
                       {liveTexts.map((txt, idx) => (
                         <textarea
                           key={idx}
-                          rows={liveTexts.length === 1 ? 2 : 1}
+                          rows={3}
                           value={txt}
+                          aria-label={`Text ${idx + 1}`}
                           onKeyDown={(e) => e.stopPropagation()}
                           onKeyUp={(e) => e.stopPropagation()}
                           onKeyPress={(e) => e.stopPropagation()}
@@ -1285,8 +1613,8 @@ export function InspectorHUD() {
                             const target = editableTextNodesRef.current[idx];
                             if (target) target.node.textContent = val;
                           }}
-                          placeholder={`Text #${idx + 1}...`}
-                          className="w-full resize-none rounded bg-zinc-950 px-2 py-1 text-[11px] leading-snug text-zinc-100 ring-1 ring-zinc-700 transition focus:outline-none focus:ring-indigo-400"
+                          placeholder={`Text ${idx + 1}…`}
+                          className="h-[64px] w-full resize-none overflow-y-auto rounded-lg border border-line bg-canvas px-2.5 py-2 text-[11px] leading-relaxed text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
                         />
                       ))}
                     </div>
@@ -1296,25 +1624,26 @@ export function InspectorHUD() {
             )}
 
             {(context.filePath || isMeaningfulComponentName(context.componentName)) && (
-              <div className="space-y-1.5 rounded-md bg-violet-500/10 p-2 ring-1 ring-violet-400/20">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-violet-300">
-                    Component Source
-                  </span>
+              <div className="ui-surface space-y-1.5 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ui-label">Source</span>
                   {context.framework && (
-                    <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-violet-200">
+                    <span className="rounded-md bg-accent/12 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent-strong">
                       {context.framework}
                     </span>
                   )}
                 </div>
                 {context.componentName && (
-                  <div className="truncate font-mono text-xs font-medium text-violet-100">
+                  <div className="truncate font-mono text-[12px] font-medium text-ink">
                     {context.componentName}
                   </div>
                 )}
                 {context.filePath && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="truncate font-mono text-[10px] text-zinc-400" title={context.filePath}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="min-w-0 truncate font-mono text-[10px] text-ink-2"
+                      title={context.filePath}
+                    >
                       {safeSourcePath ?? context.filePath}
                       {safeLineNumber ? `:${safeLineNumber}` : ''}
                     </span>
@@ -1324,7 +1653,8 @@ export function InspectorHUD() {
                           value={ideProtocol}
                           onChange={(e) => setIdeProtocol(e.target.value as IdeProtocol)}
                           title="Choose code editor"
-                          className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300 ring-1 ring-zinc-700 focus:outline-none"
+                          aria-label="Choose code editor"
+                          className="rounded-md border border-line bg-well px-1.5 py-0.5 text-[10px] text-ink-2 focus:outline-none"
                         >
                           <option value="vscode">VS Code</option>
                           <option value="cursor">Cursor</option>
@@ -1334,7 +1664,7 @@ export function InspectorHUD() {
                         <a
                           href={ideHref}
                           title={`Open file in ${ideProtocol}`}
-                          className="inline-flex items-center gap-1 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/30"
+                          className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-2 py-1 text-[10px] font-medium text-accent-strong ring-1 ring-accent/30 transition-colors hover:bg-accent/25"
                         >
                           <span>Open</span>
                           <ExternalLink className="h-3 w-3" />
@@ -1345,59 +1675,99 @@ export function InspectorHUD() {
                 )}
               </div>
             )}
-            {context.props && (
-              <div className="rounded-md bg-zinc-900/70 p-2 ring-1 ring-zinc-800">
-                <div className="mb-1 text-[10px] uppercase tracking-wider text-violet-300">
-                  Component Props
+
+            {context.props && Object.keys(context.props).length > 0 && (
+              <div className="ui-surface space-y-1.5 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ui-label">Component props</span>
+                  <span className="font-mono text-[9.5px] tabular-nums text-ink-3">
+                    {Object.keys(context.props).length}
+                  </span>
                 </div>
-                <div className="space-y-0.5 font-mono text-[10px]">
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-1 font-mono text-[10px]">
                   {Object.entries(context.props).map(([k, v]) => (
-                    <div key={k} className="flex justify-between gap-2 truncate">
-                      <span className="text-zinc-400">{k}:</span>
-                      <span className="truncate text-zinc-200">{v}</span>
+                    <div
+                      key={k}
+                      className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1 odd:bg-white/[0.025]"
+                    >
+                      <span className="shrink-0 text-ink-3">{k}</span>
+                      <span className="min-w-0 break-all text-right text-ink-2" title={v}>
+                        {v}
+                      </span>
                     </div>
                   ))}
                 </div>
               </div>
             )}
-
-            <div className="space-y-2 border-t border-white/10 pt-2.5">
-              <div className="flex items-center justify-end gap-1.5">
-                <CopyButton
-                  label="CSS"
-                  text={[
-                    `font-family: ${context.fontFamily};`,
-                    `font-size: ${tweaks.fontSize || context.fontSize};`,
-                    `font-weight: ${context.fontWeight};`,
-                    `line-height: ${context.lineHeight};`,
-                    `color: ${tweaks.color || context.color};`,
-                    `background-color: ${context.backgroundColor};`,
-                    tweaks.padding
-                      ? `padding: ${tweaks.padding};`
-                      : `padding: ${context.padding.top}px ${context.padding.right}px ${context.padding.bottom}px ${context.padding.left}px;`,
-                    `margin: ${context.margin.top}px ${context.margin.right}px ${context.margin.bottom}px ${context.margin.left}px;`,
-                    `border-radius: ${context.layoutStyles.borderRadius};`,
-                  ].join('\n')}
-                />
-                <CopyButton text={toTailwindClasses(context)} label="Tailwind" />
-                <CopyButton text={exportMarkdown} />
-                <button
-                  type="button"
-                  onClick={() => void handleCaptureScreenshot()}
-                  title="Capture cropped PNG of selected element"
-                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-300 ring-1 ring-indigo-400/30 transition hover:bg-indigo-500/30 active:scale-[0.98]"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>PNG</span>
-                </button>
-              </div>
-              <div className="text-center text-[10px] text-zinc-500">
-                {isLocked ? 'Locked · ↑/↓ tree · Alt measure · Esc unlock' : 'Click element to lock · Hover to inspect'}
-              </div>
-            </div>
           </>
         )}
       </div>
+
+      {/* Sticky action bar for the Element tab */}
+      {!showHelp && activeTab === 'inspect' && context && (
+        <div className="shrink-0 space-y-2 border-t border-line bg-panel px-3 py-2.5">
+          <div className="grid grid-cols-4 gap-1.5">
+            <CopyButton
+              className="w-full justify-center"
+              label="CSS"
+              text={[
+                `font-family: ${context.fontFamily};`,
+                `font-size: ${tweaks.fontSize || context.fontSize};`,
+                `font-weight: ${context.fontWeight};`,
+                `line-height: ${context.lineHeight};`,
+                `color: ${tweaks.color || context.color};`,
+                `background-color: ${context.backgroundColor};`,
+                tweaks.padding
+                  ? `padding: ${tweaks.padding};`
+                  : `padding: ${context.padding.top}px ${context.padding.right}px ${context.padding.bottom}px ${context.padding.left}px;`,
+                `margin: ${context.margin.top}px ${context.margin.right}px ${context.margin.bottom}px ${context.margin.left}px;`,
+                `border-radius: ${context.layoutStyles.borderRadius};`,
+              ].join('\n')}
+            />
+            <CopyButton className="w-full justify-center" text={toTailwindClasses(context)} label="Tailwind" />
+            <CopyButton className="w-full justify-center" text={exportMarkdown} label="Summary" />
+            <button
+              type="button"
+              onClick={() => void handleCaptureScreenshot()}
+              title="Save a cropped PNG of the selected element"
+              className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg bg-accent px-2 text-[11px] font-semibold text-canvas shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] transition-all hover:bg-accent-strong active:scale-[0.98]"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>PNG</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[10px] text-ink-3">
+            {isLocked ? (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="ui-kbd">↑</kbd>
+                  <kbd className="ui-kbd">↓</kbd>
+                  walk tree
+                </span>
+                <span>·</span>
+                <span>
+                  Hold <kbd className="ui-kbd">Alt</kbd> to measure
+                </span>
+                <span>·</span>
+                <span>
+                  <kbd className="ui-kbd">Esc</kbd> unlock
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  <kbd className="ui-kbd">Click</kbd> lock
+                </span>
+                <span>·</span>
+                <span>
+                  <kbd className="ui-kbd">Shift</kbd> + <kbd className="ui-kbd">Click</kbd> add note
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom-right width resize handle */}
       <div
         onPointerDown={(e) => {
@@ -1416,9 +1786,10 @@ export function InspectorHUD() {
         onPointerUp={handleResizePointerUp}
         onPointerCancel={handleResizePointerUp}
         title="Drag to resize width"
-        className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-ew-resize touch-none opacity-40 hover:opacity-90"
+        aria-label="Drag to resize width"
+        className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-ew-resize touch-none opacity-40 transition-opacity hover:opacity-90"
         style={{
-          background: 'linear-gradient(135deg, transparent 50%, rgba(161,161,170,0.6) 50%)',
+          background: 'linear-gradient(135deg, transparent 50%, rgba(168,168,176,0.6) 50%)',
         }}
       />
     </aside>

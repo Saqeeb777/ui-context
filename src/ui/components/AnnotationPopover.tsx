@@ -8,23 +8,23 @@ import {
 import { clampToViewport } from '@/utils/dom';
 import { isMeaningfulComponentName } from '@/utils/formatters';
 
-const INTENTS: { value: AnnotationIntent; label: string; color: string }[] = [
-  { value: 'fix', label: 'Fix', color: 'bg-red-500/20 text-red-300 border-red-500/40' },
-  { value: 'layout', label: 'Layout', color: 'bg-blue-500/20 text-blue-300 border-blue-500/40' },
-  { value: 'style', label: 'Style', color: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-  { value: 'a11y', label: 'A11y', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-  { value: 'copy', label: 'Copy', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-  { value: 'remove', label: 'Remove', color: 'bg-rose-950/70 text-rose-200 border-rose-500/40' },
+const INTENTS: { value: AnnotationIntent; label: string }[] = [
+  { value: 'fix', label: 'Fix bug' },
+  { value: 'layout', label: 'Layout' },
+  { value: 'style', label: 'Style' },
+  { value: 'a11y', label: 'Accessibility' },
+  { value: 'copy', label: 'Content' },
+  { value: 'remove', label: 'Remove' },
 ];
 
-const PRIORITIES: { value: AnnotationPriority; label: string; color: string }[] = [
-  { value: 'blocking', label: 'Blocking', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
-  { value: 'major', label: 'Major', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-  { value: 'minor', label: 'Minor', color: 'bg-slate-600/45 text-slate-100 border-slate-400/50' },
+const PRIORITIES: { value: AnnotationPriority; label: string }[] = [
+  { value: 'blocking', label: 'Blocking' },
+  { value: 'major', label: 'Major' },
+  { value: 'minor', label: 'Minor' },
 ];
 
-const POPOVER_WIDTH = 312;
-const POPOVER_HEIGHT = 245;
+const POPOVER_WIDTH = 320;
+const POPOVER_HEIGHT = 250;
 
 export function AnnotationPopover() {
   const isActive = useInspectorStore((s) => s.isActive);
@@ -111,59 +111,62 @@ export function AnnotationPopover() {
   return (
     <div
       data-ui-context-hud="true"
-      className="fixed z-[2147483647] w-[312px] rounded-2xl border border-white/10 bg-zinc-950/95 p-3.5 text-xs text-zinc-100 shadow-[0_16px_48px_rgba(0,0,0,0.6)] ring-1 ring-white/5 backdrop-blur-xl"
-      style={{ left: pos.x, top: pos.y }}
+      role="dialog"
+      aria-label="Add a note"
+      className="fixed z-[2147483647] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-panel/95 p-3.5 font-sans text-[12px] leading-normal text-ink shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05),0_20px_48px_-12px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: `min(${POPOVER_WIDTH}px, calc(100vw - 24px))`,
+        maxHeight: `calc(100vh - ${pos.y}px - 12px)`,
+      }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="mb-2.5 space-y-1 border-b border-white/10 pb-2">
-        <div className="truncate font-mono text-[11px] font-medium text-indigo-300">
-          {label}
-        </div>
+      <div className="mb-2.5 border-b border-line pb-2.5">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-3">Add a note</div>
+        <div className="mt-1 truncate font-mono text-[11px] font-medium text-accent-strong">{label}</div>
         {context.textSnippet && (
-          <div className="truncate text-[12px] font-medium text-zinc-100">
-            “{context.textSnippet}”
-          </div>
+          <div className="mt-0.5 truncate text-[12px] font-medium text-ink">“{context.textSnippet}”</div>
         )}
       </div>
 
-      <div className="mb-2 flex flex-wrap gap-1">
-        {INTENTS.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            onClick={() => setIntent(item.value)}
-            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
-              intent === item.value
-                ? item.color
-                : 'border-zinc-700/60 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'
-            }`}
+      <div className="mb-2.5 grid grid-cols-2 gap-2">
+        <label className="min-w-0 space-y-1">
+          <span className="ui-label block">Type of note</span>
+          <select
+            value={intent}
+            onChange={(e) => setIntent(e.target.value as AnnotationIntent)}
+            aria-label="Type of note"
+            className="ui-select h-8 w-full rounded-lg border border-line bg-canvas pl-2 text-[11px] text-ink focus:border-line-strong focus:outline-none"
           >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="mb-2 flex items-center gap-1">
-        <span className="mr-1 text-[10px] text-zinc-500">Priority:</span>
-        {PRIORITIES.map((p) => (
-          <button
-            key={p.value}
-            type="button"
-            onClick={() => setPriority(p.value)}
-            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
-              priority === p.value
-                ? p.color
-                : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
-            }`}
+            {INTENTS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-0 space-y-1">
+          <span className="ui-label block">Priority</span>
+          <select
+            value={priority}
+            onChange={(e) => setPriority(e.target.value as AnnotationPriority)}
+            aria-label="Priority"
+            className="ui-select h-8 w-full rounded-lg border border-line bg-canvas pl-2 text-[11px] text-ink focus:border-line-strong focus:outline-none"
           >
-            {p.label}
-          </button>
-        ))}
+            {PRIORITIES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <textarea
         ref={textareaRef}
         value={comment}
+        aria-label="Note"
         onChange={(e) => {
           setComment(e.target.value);
           const el = e.currentTarget;
@@ -182,44 +185,44 @@ export function AnnotationPopover() {
             }
           }
         }}
-        placeholder="Describe the change… (Enter to save)"
+        placeholder="What should change? (Enter to save)"
         rows={3}
-        className="min-h-[68px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl border border-white/10 bg-black/40 p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/60 focus:outline-none"
+        className="max-h-[160px] min-h-[68px] w-full resize-none overflow-y-auto rounded-xl border border-line bg-canvas p-2.5 text-[12px] leading-relaxed text-ink placeholder:text-ink-3 focus:border-accent/60 focus:outline-none"
       />
 
       {screenshotDataUrl && (
-        <div className="mt-2 overflow-hidden rounded-lg border border-white/10 bg-black/40">
+        <div className="mt-2 overflow-hidden rounded-lg border border-line bg-canvas">
           <img
             src={screenshotDataUrl}
-            alt="Element snap"
+            alt="Screenshot attached to this note"
             className="max-h-24 w-full object-contain"
           />
         </div>
       )}
 
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-2.5 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={handleSnap}
-          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${
+          className={`flex h-7 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
             screenshotDataUrl
-              ? 'border-blue-500/50 bg-blue-500/20 text-blue-300'
-              : 'border-zinc-700/60 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'
+              ? 'border-good/40 bg-good/15 text-good'
+              : 'border-line bg-white/[0.04] text-ink-2 hover:border-line-strong hover:text-ink'
           }`}
-          title="Drag to capture a clean screenshot (hides extension UI)"
+          title="Drag on the page to capture a clean screenshot of an area"
         >
           <Camera className="h-3 w-3" />
-          <span>{screenshotDataUrl ? 'Snapped ✓' : 'Snap'}</span>
+          <span>{screenshotDataUrl ? 'Screenshot added' : 'Add screenshot'}</span>
         </button>
 
         <button
           type="button"
           disabled={!comment.trim() || isSaving}
           onClick={() => void handleSave()}
-          className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-7 items-center gap-1.5 rounded-lg bg-accent px-3 text-[11px] font-semibold text-canvas transition-colors hover:bg-accent-strong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Check className="h-3 w-3" />
-          <span>{isSaving ? 'Saving...' : 'Add Note'}</span>
+          <span>{isSaving ? 'Saving…' : 'Save note'}</span>
         </button>
       </div>
     </div>

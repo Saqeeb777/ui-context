@@ -39,15 +39,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div
         data-ui-context-hud="true"
-        className="fixed bottom-4 right-4 z-[2147483647] rounded-xl border border-rose-500/40 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-2xl backdrop-blur-xl"
+        role="alert"
+        className="fixed bottom-4 right-4 z-[2147483647] max-w-xs rounded-2xl border border-bad/35 bg-panel/95 p-3.5 font-sans text-[12px] text-ink shadow-[0_20px_48px_-12px_rgba(0,0,0,0.75)] backdrop-blur-xl"
       >
-        <div className="mb-2 font-medium text-rose-300">UI Context Inspector hit an error</div>
+        <div className="mb-1 text-[12px] font-semibold text-ink">Something went wrong</div>
+        <p className="mb-2.5 text-[11px] leading-relaxed text-ink-2">
+          The inspector hit an unexpected error. Your page and notes are safe.
+        </p>
         <button
           type="button"
           onClick={this.handleReset}
-          className="rounded-md bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-200 ring-1 ring-rose-400/30 hover:bg-rose-500/30"
+          className="rounded-lg border border-bad/40 bg-bad/15 px-2.5 py-1 text-[11px] font-medium text-bad transition-colors hover:bg-bad/25"
         >
-          Reset Inspector
+          Restart inspector
         </button>
       </div>
     );
