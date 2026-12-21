@@ -113,6 +113,8 @@ export function toTailwindClasses(ctx: ElementContext): string {
   if (layoutStyles.flexDirection === 'column') classes.push('flex-col');
   if (layoutStyles.flexDirection === 'row-reverse') classes.push('flex-row-reverse');
   if (layoutStyles.flexDirection === 'column-reverse') classes.push('flex-col-reverse');
+  if (layoutStyles.flexWrap === 'wrap') classes.push('flex-wrap');
+  else if (layoutStyles.flexWrap === 'wrap-reverse') classes.push('flex-wrap-reverse');
   if (layoutStyles.justifyContent === 'center') classes.push('justify-center');
   else if (layoutStyles.justifyContent === 'space-between') classes.push('justify-between');
   else if (layoutStyles.justifyContent === 'flex-end') classes.push('justify-end');
@@ -142,17 +144,22 @@ export function toTailwindClasses(ctx: ElementContext): string {
   const bgColor = toArbitraryColor('bg', ctx.backgroundColor);
   if (bgColor) classes.push(bgColor);
 
-  const radiusRaw = layoutStyles.borderRadius;
+  const radiusRaw = layoutStyles.borderRadius.trim();
   const radiusPx = parseFloat(radiusRaw);
-  if (radiusRaw.includes('%') && radiusPx >= 50) classes.push('rounded-full');
-  else if (radiusPx >= 9999) classes.push('rounded-full');
-  else if (radiusPx === 24) classes.push('rounded-3xl');
-  else if (radiusPx === 16) classes.push('rounded-2xl');
-  else if (radiusPx === 12) classes.push('rounded-xl');
-  else if (radiusPx === 8) classes.push('rounded-lg');
-  else if (radiusPx === 6) classes.push('rounded-md');
-  else if (radiusPx === 4) classes.push('rounded');
-  else if (radiusPx === 2) classes.push('rounded-sm');
+  // Tailwind's rounded-* utilities only map a single uniform radius; corners
+  // like "8px 8px 0px 0px" must not be reduced to the first value.
+  const isUniformRadius = radiusRaw.length > 0 && !/\s/.test(radiusRaw) && !radiusRaw.includes('/');
+  if (isUniformRadius) {
+    if (radiusRaw.includes('%') && radiusPx >= 50) classes.push('rounded-full');
+    else if (radiusPx >= 9999) classes.push('rounded-full');
+    else if (radiusPx === 24) classes.push('rounded-3xl');
+    else if (radiusPx === 16) classes.push('rounded-2xl');
+    else if (radiusPx === 12) classes.push('rounded-xl');
+    else if (radiusPx === 8) classes.push('rounded-lg');
+    else if (radiusPx === 6) classes.push('rounded-md');
+    else if (radiusPx === 4) classes.push('rounded-sm');
+    else if (radiusPx === 2) classes.push('rounded-xs');
+  }
 
   return classes.join(' ');
 }

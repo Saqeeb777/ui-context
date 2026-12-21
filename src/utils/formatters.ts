@@ -1,4 +1,30 @@
 /**
+ * Canonicalizes a modern CSS color function through canvas. Uses two different
+ * sentinel colors so a real color that serializes to the first sentinel
+ * (#010203) is not mistaken for an invalid value.
+ */
+const modernColorCache = new Map<string, string>();
+
+function canonicalizeColorViaCanvas(value: string): string | null {
+  try {
+    if (typeof document === 'undefined') return null;
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#010203';
+    ctx.fillStyle = value;
+    const first = String(ctx.fillStyle).trim();
+    if (first.toLowerCase() !== '#010203') return first;
+    ctx.fillStyle = '#040506';
+    ctx.fillStyle = value;
+    const second = String(ctx.fillStyle).trim();
+    if (second.toLowerCase() === '#040506') return null;
+    return second;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Converts an rgb/rgba CSS string into a compact hex string when opaque,
  * or valid rgba() when translucent.
  */
@@ -30,7 +56,55 @@ export function formatColor(cssColor: string): string {
     return formatRgba(r, g, b, a);
   }
 
+  // Modern color functions (oklch, oklab, lab, lch, hwb, hsl, color(), color-mix, ...):
+  // let the browser canonicalize via canvas so parsers/exporters get hex/rgba.
+  if (/^(?!rgba?\()[\w-]+\(/i.test(trimmed)) {
+    const cacheKey = trimmed.toLowerCase();
+    const cached = modernColorCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const canonical = canonicalizeColorViaCanvas(trimmed);
+    if (canonical) {
+      if (modernColorCache.size >= 500) modernColorCache.clear();
+      modernColorCache.set(cacheKey, canonical);
+      return canonical;
+    }
+  }
+
   return cssColor;
+}
+
+/**
+ * Converts any CSS color to a 6-digit hex string suitable for
+ * <input type="color">. Alpha is dropped because the native color input has
+ * no alpha channel.
+ */
+export function toColorInputHex(cssColor: string | null | undefined): string | null {
+  if (!cssColor) return null;
+  const trimmed = cssColor.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'transparent') return null;
+
+  const direct = hexFromCanonicalColor(formatColor(trimmed));
+  if (direct) return direct;
+  const canonical = canonicalizeColorViaCanvas(trimmed);
+  return canonical ? hexFromCanonicalColor(canonical) : null;
+}
+
+function hexFromCanonicalColor(canonical: string): string | null {
+  const value = canonical.trim().toLowerCase();
+  const hex = value.match(/^#([0-9a-f]{3,8})$/);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3 || h.length === 4) {
+      return `#${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}`;
+    }
+    if (h.length === 6) return `#${h}`;
+    if (h.length === 8) return `#${h.slice(0, 6)}`;
+    return null;
+  }
+  const rgb = value.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/);
+  if (!rgb) return null;
+  const toHex = (n: string) => clampChannel(Number(n)).toString(16).padStart(2, '0');
+  return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`;
 }
 
 function clampChannel(n: number): number {

@@ -1,8 +1,23 @@
 import { getExtensionHost } from '@/utils/dom';
 
 async function nextPaint(): Promise<void> {
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve();
+    };
+    // Fallback for background/frozen tabs where rAF may be paused.
+    timer = setTimeout(finish, 250);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(finish));
+    } else {
+      finish();
+    }
+  });
 }
 
 type ScreenshotResponse = { ok?: boolean; dataUrl?: string | null } | undefined;
@@ -15,26 +30,69 @@ interface RecentCapture {
   scrollY: number;
   viewportWidth: number;
   viewportHeight: number;
+  mutationVersion: number;
 }
 
 // captureVisibleTab is rate-limited by Chrome; reuse the same frame for rapid clicks.
 let recentCapture: RecentCapture | null = null;
 let captureInFlight: Promise<string | null> | null = null;
+let mutationVersion = 0;
+let mutationObserver: MutationObserver | null = null;
+let mutationWatchTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function captureVisibleTabOnce(): Promise<string | null> {
+// Watch page mutations briefly after a capture so cached frames are not reused
+// after the page content has changed.
+function startMutationWatch(): void {
+  if (typeof MutationObserver === 'undefined' || !document.documentElement) return;
+  if (!mutationObserver) {
+    mutationObserver = new MutationObserver((records) => {
+      const host = getExtensionHost();
+      for (const record of records) {
+        if (host && (record.target === host || host.contains(record.target))) continue;
+        mutationVersion++;
+        return;
+      }
+    });
+    mutationObserver.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  }
+  if (mutationWatchTimer !== null) clearTimeout(mutationWatchTimer);
+  mutationWatchTimer = setTimeout(() => {
+    mutationObserver?.disconnect();
+    mutationObserver = null;
+    mutationWatchTimer = null;
+  }, 700);
+}
+
+function getReusableCapture(): string | null {
   if (
     recentCapture &&
     Date.now() - recentCapture.capturedAt < 500 &&
     recentCapture.scrollX === window.scrollX &&
     recentCapture.scrollY === window.scrollY &&
     recentCapture.viewportWidth === window.innerWidth &&
-    recentCapture.viewportHeight === window.innerHeight
+    recentCapture.viewportHeight === window.innerHeight &&
+    recentCapture.mutationVersion === mutationVersion
   ) {
     return recentCapture.dataUrl;
   }
-  if (captureInFlight) return captureInFlight;
+  return null;
+}
 
-  captureInFlight = (async () => {
+async function captureVisibleTabOnce(): Promise<string | null> {
+  const cached = getReusableCapture();
+  if (cached) return cached;
+  if (captureInFlight) {
+    const shared = await captureInFlight;
+    if (shared) return shared;
+    if (captureInFlight) return captureInFlight;
+  }
+
+  const attempt = (async () => {
     let response: ScreenshotResponse;
     try {
       response = (await chrome.runtime.sendMessage({
@@ -51,14 +109,17 @@ async function captureVisibleTabOnce(): Promise<string | null> {
       scrollY: window.scrollY,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
+      mutationVersion,
     };
+    startMutationWatch();
     return response.dataUrl;
   })();
+  captureInFlight = attempt;
 
   try {
-    return await captureInFlight;
+    return await attempt;
   } finally {
-    captureInFlight = null;
+    if (captureInFlight === attempt) captureInFlight = null;
   }
 }
 
@@ -98,6 +159,36 @@ async function cropVisibleTab(dataUrl: string, rect: DOMRect): Promise<string | 
   }
 }
 
+let hostHideDepth = 0;
+let hostOriginalDisplay = '';
+let hostOriginalDisplayPriority = '';
+
+export function hideExtensionHost(): void {
+  const host = getExtensionHost();
+  if (!host) return;
+  if (hostHideDepth === 0) {
+    hostOriginalDisplay = host.style.getPropertyValue('display');
+    hostOriginalDisplayPriority = host.style.getPropertyPriority('display');
+  }
+  hostHideDepth++;
+  // Use display:none rather than visibility:hidden. Several HUD controls have
+  // `transition-all`, and visibility is transitionable, so visibility:hidden
+  // can leave the tabs bar painted for ~150ms and leak into the capture.
+  host.style.setProperty('display', 'none', 'important');
+}
+
+export function restoreExtensionHost(): void {
+  hostHideDepth = Math.max(0, hostHideDepth - 1);
+  if (hostHideDepth !== 0) return;
+  const host = getExtensionHost();
+  if (!host) return;
+  if (hostOriginalDisplay) {
+    host.style.setProperty('display', hostOriginalDisplay, hostOriginalDisplayPriority);
+  } else {
+    host.style.removeProperty('display');
+  }
+}
+
 /**
  * Captures the visible tab with the extension UI completely hidden, then crops
  * exactly to the provided viewport rectangle. No padding/overlays are included.
@@ -105,15 +196,12 @@ async function cropVisibleTab(dataUrl: string, rect: DOMRect): Promise<string | 
 export async function captureElementDataUrl(rect: DOMRect): Promise<string | null> {
   if (rect.width <= 0 || rect.height <= 0) return null;
 
-  const host = getExtensionHost();
-  let previousVisibility = '';
-  let previousPriority = '';
-  if (host) {
-    previousVisibility = host.style.getPropertyValue('visibility');
-    previousPriority = host.style.getPropertyPriority('visibility');
-    host.style.setProperty('visibility', 'hidden', 'important');
-  }
+  // A fresh cached frame was already captured with the extension UI hidden, so
+  // it can be cropped immediately without hiding the host or waiting for paint.
+  const cached = getReusableCapture();
+  if (cached) return cropVisibleTab(cached, rect);
 
+  hideExtensionHost();
   let dataUrl: string | null = null;
   try {
     await nextPaint();
@@ -121,10 +209,7 @@ export async function captureElementDataUrl(rect: DOMRect): Promise<string | nul
     await new Promise<void>((resolve) => setTimeout(resolve, 34));
     dataUrl = await captureVisibleTabOnce();
   } finally {
-    if (host) {
-      if (previousVisibility) host.style.setProperty('visibility', previousVisibility, previousPriority);
-      else host.style.removeProperty('visibility');
-    }
+    restoreExtensionHost();
   }
 
   if (!dataUrl) return null;

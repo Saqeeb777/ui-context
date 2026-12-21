@@ -28,7 +28,7 @@ function serializeProps(raw?: Record<string, unknown>): Record<string, string> |
       } else if (v && typeof v === 'object') {
         out[k] = Array.isArray(v) ? `Array(${v.length})` : '{...}';
       }
-      if (Object.keys(out).length >= 6) break;
+      if (Object.keys(out).length >= 8) break;
     }
   } catch {
     // Ignore hostile/throwing prop getters.

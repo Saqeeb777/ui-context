@@ -82,7 +82,7 @@ Automatically warns when:
   - Auto-scrolls offscreen elements into view.
   - Crops exactly to the element's viewport rect, accounting for zoom/DPR.
   - Saves via `chrome.downloads` into `Downloads/UI-Context-Inspector/`.
-  - Reuses a recent capture for 500 ms to respect Chrome's `captureVisibleTab` rate limit.
+  - Reuses a recent capture for 500 ms when the page has not changed (to respect Chrome's `captureVisibleTab` rate limit).
   - Restores extension visibility even when capture fails.
 - **Resize Handle:** Drag the bottom-right corner to adjust HUD width (`340px`–`720px`).
 - **Draggable HUD:** Drag the header to reposition; position is clamped inside the viewport.
@@ -153,4 +153,6 @@ No host permissions, analytics, remote code, or external API calls are used.
 - Toolbar/shortcut toggles rely on the content script already being injected; tabs opened before an extension reload may need a refresh.
 - PNG capture can only include the visible portion of an element larger than the viewport (Chrome `captureVisibleTab` limitation).
 - React/Vue source metadata availability depends on the page's dev build and bundler (`_debugSource`, `__file`, etc.).
+- Contrast estimation composites background colors only; `background-image`/gradients and element `opacity` are not included in the calculation.
+- Elements inside a page's Shadow DOM are inspected at their shadow host, not their internal nodes.
 - The website loads Google Fonts from Google's CDN.

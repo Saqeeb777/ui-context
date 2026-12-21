@@ -20,15 +20,14 @@ function makeToken(): string {
  */
 export function useElementPicker(): void {
   const isActive = useInspectorStore((s) => s.isActive);
-  const isLocked = useInspectorStore((s) => s.isLocked);
   const setHovered = useInspectorStore((s) => s.setHovered);
   const mergeComponentMetadata = useInspectorStore((s) => s.mergeComponentMetadata);
-  const setLocked = useInspectorStore((s) => s.setLocked);
   const setActive = useInspectorStore((s) => s.setActive);
 
   const rafId = useRef<number | null>(null);
   const lastTarget = useRef<Element | null>(null);
   const latestRequestId = useRef<string | null>(null);
+  const latestRequestTarget = useRef<Element | null>(null);
   const markedElement = useRef<Element | null>(null);
   const markerCleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -54,6 +53,7 @@ export function useElementPicker(): void {
       clearMarker();
       const token = makeToken();
       latestRequestId.current = token;
+      latestRequestTarget.current = target;
       try {
         target.setAttribute(TARGET_ATTR, token);
         markedElement.current = target;
@@ -61,7 +61,11 @@ export function useElementPicker(): void {
         // Ignore elements that reject attributes.
       }
       markerCleanupTimer.current = setTimeout(() => {
-        if (latestRequestId.current === token) clearMarker();
+        if (latestRequestId.current === token) {
+          clearMarker();
+          latestRequestId.current = null;
+          latestRequestTarget.current = null;
+        }
       }, 1200);
       try {
         window.postMessage(
@@ -89,12 +93,15 @@ export function useElementPicker(): void {
         return;
       }
       const metadata = sanitizeComponentMetadata(data.metadata);
-      if (metadata) mergeComponentMetadata(metadata);
+      if (metadata) mergeComponentMetadata(metadata, latestRequestTarget.current ?? undefined);
+      latestRequestId.current = null;
+      latestRequestTarget.current = null;
       clearMarker();
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (isLocked || useInspectorStore.getState().isSelectPaused) return;
+      const state = useInspectorStore.getState();
+      if (state.isLocked || state.isSelectPaused) return;
       if (isExtensionElement(e.target)) return;
       if (!(e.target instanceof Element)) return;
 
@@ -111,6 +118,8 @@ export function useElementPicker(): void {
 
       rafId.current = requestAnimationFrame(() => {
         rafId.current = null;
+        const latest = useInspectorStore.getState();
+        if (!latest.isActive || latest.isLocked || latest.isSelectPaused) return;
         if (!target.isConnected) return;
         const rect = target.getBoundingClientRect();
         const context = analyzeElement(target);
@@ -134,6 +143,8 @@ export function useElementPicker(): void {
         const rect = target.getBoundingClientRect();
         const context =
           state.selectedElement === target && state.context ? state.context : analyzeElement(target);
+        setHovered(rect, context, target);
+        requestMetadata(target, e.clientX, e.clientY);
         state.rebindAnnotation(
           state.reselectAnnotationId,
           target,
@@ -147,7 +158,10 @@ export function useElementPicker(): void {
         const rect = target.getBoundingClientRect();
         const context =
           state.selectedElement === target && state.context ? state.context : analyzeElement(target);
+        setHovered(rect, context, target);
+        requestMetadata(target, e.clientX, e.clientY);
         state.setPendingAnnotation({
+          draftId: makeToken(),
           element: target,
           rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
           context,
@@ -156,15 +170,29 @@ export function useElementPicker(): void {
         return;
       }
 
-      if (isLocked && state.selectedElement !== target) {
+      if (state.isLocked) {
+        if (state.selectedElement === target) {
+          lastTarget.current = null;
+          state.setLocked(false);
+          return;
+        }
         const rect = target.getBoundingClientRect();
         const context = analyzeElement(target);
         setHovered(rect, context, target);
         requestMetadata(target, e.clientX, e.clientY);
+        lastTarget.current = target;
         return;
       }
 
-      setLocked(!isLocked);
+      // Analyze the clicked element immediately rather than relying on a prior
+      // rAF mousemove (touch taps and very fast clicks have no hover pass).
+      if (state.selectedElement !== target || !state.context) {
+        const rect = target.getBoundingClientRect();
+        const context = analyzeElement(target);
+        setHovered(rect, context, target);
+        requestMetadata(target, e.clientX, e.clientY);
+      }
+      state.setLocked(true);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -177,6 +205,7 @@ export function useElementPicker(): void {
         const next = !state.isSelectPaused;
         state.setSelectPaused(next);
         if (next && state.isLocked) {
+          lastTarget.current = null;
           state.setLocked(false);
         }
         return;
@@ -195,16 +224,20 @@ export function useElementPicker(): void {
           state.setSnappingMode(false);
         } else if (state.isColorPickerActive) {
           state.setColorPickerActive(false);
-        } else if (isLocked) {
-          setLocked(false);
+        } else if (state.isLocked) {
+          lastTarget.current = null;
+          state.setLocked(false);
         } else {
           setActive(false);
         }
         return;
       }
 
-      if (!isLocked || isExtensionElement(e.target) || isEditableElement(getDeepActiveElement())) return;
-      const current = useInspectorStore.getState().selectedElement;
+      const state = useInspectorStore.getState();
+      if (!state.isLocked || isExtensionElement(e.target) || isEditableElement(getDeepActiveElement())) {
+        return;
+      }
+      const current = state.selectedElement;
       if (!current) return;
 
       let next: Element | null = null;
@@ -216,6 +249,7 @@ export function useElementPicker(): void {
 
       if (next && !isExtensionElement(next)) {
         e.preventDefault();
+        lastTarget.current = next;
         const rect = next.getBoundingClientRect();
         const context = analyzeElement(next);
         setHovered(rect, context, next);
@@ -247,6 +281,7 @@ export function useElementPicker(): void {
       document.removeEventListener('keydown', handleKeyDown, true);
       lastTarget.current = null;
       latestRequestId.current = null;
+      latestRequestTarget.current = null;
     };
-  }, [isActive, isLocked, setHovered, mergeComponentMetadata, setLocked, setActive]);
+  }, [isActive, setHovered, mergeComponentMetadata, setActive]);
 }

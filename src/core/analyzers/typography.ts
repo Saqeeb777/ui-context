@@ -19,22 +19,30 @@ function parseBoxSpacing(
   };
 }
 
+function cleanPageText(value: string | null | undefined): string {
+  if (!value) return '';
+  return value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function getTextContext(el: Element): Pick<ElementContext, 'textSnippet' | 'section' | 'nearbyText'> {
   const result: Pick<ElementContext, 'textSnippet' | 'section' | 'nearbyText'> = {};
 
-  const rawText = el.textContent?.trim().replace(/\s+/g, ' ');
+  const rawText = cleanPageText(el.textContent);
   if (rawText) {
     result.textSnippet = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
   }
 
   const sectionEl = el.closest('section, article, main, header, footer');
   const heading = sectionEl?.querySelector('h1, h2, h3, h4');
-  const headingText = heading?.textContent?.trim().replace(/\s+/g, ' ');
+  const headingText = cleanPageText(heading?.textContent);
   if (headingText) {
     result.section = headingText.length > 80 ? `${headingText.slice(0, 80)}…` : headingText;
   }
 
-  const prevText = el.previousElementSibling?.textContent?.trim().replace(/\s+/g, ' ');
+  const prevText = cleanPageText(el.previousElementSibling?.textContent);
   if (prevText) {
     result.nearbyText = prevText.length > 60 ? `${prevText.slice(0, 60)}…` : prevText;
   }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useInspectorStore, type AnnotationIntent } from '@/store/inspector-store';
 import { measureDistancesToParent, type DistanceGuide } from '@/core/analyzers/distance-measure';
-import { safeQuerySelector } from '@/utils/dom';
+import { resolveAnnotationElement } from '@/utils/dom';
 
 const INTENT_PIN_COLORS: Record<AnnotationIntent, string> = {
   fix: 'bg-red-500 border-red-300',
@@ -161,9 +161,7 @@ export function HighlighterOverlay() {
       {/* Numbered Annotation Markers */}
       {isActive &&
         annotations.map((ann) => {
-          const el =
-            ann.elementRef?.deref() ??
-            (ann.fallbackSelector ? safeQuerySelector(ann.fallbackSelector) : null);
+          const el = resolveAnnotationElement(ann);
           if (!el) return null;
           const liveRect = el.getBoundingClientRect();
           if (liveRect.width === 0 && liveRect.height === 0) return null;

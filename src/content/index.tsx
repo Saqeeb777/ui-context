@@ -50,8 +50,12 @@ function App() {
       lastUrl = nextUrl;
       void useInspectorStore.getState().switchPage();
     };
+    const handlePageHide = () => {
+      useInspectorStore.getState().flushPendingWrites();
+    };
     window.addEventListener('popstate', handleUrlChange);
     window.addEventListener('hashchange', handleUrlChange);
+    window.addEventListener('pagehide', handlePageHide);
     const navigation = (
       window as unknown as {
         navigation?: {
@@ -70,6 +74,7 @@ function App() {
       }
       window.removeEventListener('popstate', handleUrlChange);
       window.removeEventListener('hashchange', handleUrlChange);
+      window.removeEventListener('pagehide', handlePageHide);
       navigation?.removeEventListener?.('currententrychange', handleUrlChange);
     };
   }, []);

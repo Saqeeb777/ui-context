@@ -30,6 +30,19 @@ export function isExtensionElement(target: EventTarget | null): boolean {
 }
 
 /**
+ * Resolves an annotation's live element, preferring the WeakRef only while it
+ * is still connected to the document and otherwise falling back to its selector.
+ */
+export function resolveAnnotationElement(ann: {
+  elementRef?: WeakRef<Element> | null;
+  fallbackSelector?: string;
+}): Element | null {
+  const referenced = ann.elementRef?.deref();
+  if (referenced?.isConnected) return referenced;
+  return ann.fallbackSelector ? safeQuerySelector(ann.fallbackSelector) : null;
+}
+
+/**
  * Safe querySelector that never throws on invalid selectors.
  */
 export function safeQuerySelector(selector: string, root: ParentNode = document): Element | null {

@@ -4,6 +4,7 @@ export interface LayoutStyles {
   zIndex: string;
   overflow: string;
   flexDirection?: string;
+  flexWrap?: string;
   justifyContent?: string;
   alignItems?: string;
   gap?: string;
@@ -42,6 +43,7 @@ export function extractLayoutStyles(el: Element): LayoutStyles {
           gap: s.gap,
         }
       : {}),
+    ...(isFlex ? { flexWrap: s.flexWrap } : {}),
     ...(isGrid ? { gridTemplateColumns: s.gridTemplateColumns } : {}),
     borderRadius: s.borderRadius,
     boxShadow: s.boxShadow === 'none' ? 'none' : s.boxShadow,
