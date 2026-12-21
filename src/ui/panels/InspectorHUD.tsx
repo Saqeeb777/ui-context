@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Camera, Check, Copy, Crosshair, Download, ExternalLink, Eye, EyeOff, LayoutGrid, Lock, MessageSquarePlus, MousePointer2, Pipette, RotateCcw, Sliders, Trash2, Unlock, X } from 'lucide-react';
 import { useInspectorStore, type IdeProtocol } from '@/store/inspector-store';
-import { clampToViewport, copyTextToClipboard, safeQuerySelector } from '@/utils/dom';
+import { clampToViewport, copyTextToClipboard, resolveAnnotationElement } from '@/utils/dom';
 import { sanitizeFilePath, sanitizeLineNumber } from '@/utils/metadata';
-import { formatAnnotationsPrompt, formatPxWithRem, isMeaningfulComponentName, type PromptFormat } from '@/utils/formatters';
+import { formatAnnotationsPrompt, formatPxWithRem, isMeaningfulComponentName, toColorInputHex, type PromptFormat } from '@/utils/formatters';
 import { CopyButton } from '@/ui/components/CopyButton';
 import { BoxModelDiagram } from '@/ui/components/BoxModelDiagram';
 import { runPageAudit, type PageAuditResult } from '@/core/analyzers/page-audit';
 import { buildCodeLocator } from '@/core/analyzers/code-locator';
 import { toTailwindClasses } from '@/core/exporters/tailwind-mapper';
-import { captureElementScreenshot, downloadPngDataUrl } from '@/utils/screenshot';
+import { captureElementScreenshot, downloadPngDataUrl, hideExtensionHost, restoreExtensionHost } from '@/utils/screenshot';
 
 type HudTab = 'inspect' | 'layout' | 'audit' | 'review';
 
@@ -24,6 +24,23 @@ function getBreakpoint(width: number): string {
 
 const DEFAULT_HUD_WIDTH = 460;
 const HUD_HEIGHT = 440;
+
+interface InlineStyleSnapshot {
+  value: string;
+  priority: string;
+}
+
+function snapshotInlineStyle(el: HTMLElement, prop: string): InlineStyleSnapshot {
+  return {
+    value: el.style.getPropertyValue(prop),
+    priority: el.style.getPropertyPriority(prop),
+  };
+}
+
+function restoreInlineStyle(el: HTMLElement, prop: string, snapshot: InlineStyleSnapshot): void {
+  if (snapshot.value) el.style.setProperty(prop, snapshot.value, snapshot.priority);
+  else el.style.removeProperty(prop);
+}
 
 export function InspectorHUD() {
   const isActive = useInspectorStore((s) => s.isActive);
@@ -59,10 +76,14 @@ export function InspectorHUD() {
   const dragOffset = useRef<{ x: number; y: number } | null>(null);
   const resizeStart = useRef<{ x: number; width: number } | null>(null);
   const editableTextNodesRef = useRef<{ node: Text; original: string }[]>([]);
-  const originalInlineRef = useRef<{ fontSize: string; padding: string; color: string }>({
-    fontSize: '',
-    padding: '',
-    color: '',
+  const originalInlineRef = useRef<{
+    fontSize: InlineStyleSnapshot;
+    padding: InlineStyleSnapshot;
+    color: InlineStyleSnapshot;
+  }>({
+    fontSize: { value: '', priority: '' },
+    padding: { value: '', priority: '' },
+    color: { value: '', priority: '' },
   });
   const [hudWidth, setHudWidth] = useState(DEFAULT_HUD_WIDTH);
   const [showTweaker, setShowTweaker] = useState(false);
@@ -71,6 +92,7 @@ export function InspectorHUD() {
   const [liveTexts, setLiveTexts] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<HudTab>('inspect');
   const [auditResult, setAuditResult] = useState<PageAuditResult | null>(null);
+  const pageRevision = useInspectorStore((s) => s.pageRevision);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [pickedColor, setPickedColor] = useState<string | null>(null);
 
@@ -81,6 +103,7 @@ export function InspectorHUD() {
       return;
     }
     setColorPickerActive(true);
+    hideExtensionHost();
     try {
       const result = await new EyeDropperCtor().open();
       setPickedColor(result.sRGBHex);
@@ -89,6 +112,7 @@ export function InspectorHUD() {
     } catch {
       // User cancelled eyedropper
     } finally {
+      restoreExtensionHost();
       setColorPickerActive(false);
       setTimeout(() => setPickedColor(null), 2000);
     }
@@ -115,6 +139,18 @@ export function InspectorHUD() {
   }, []);
 
   useEffect(() => {
+    if (!isActive) {
+      setIsHudHidden(false);
+      setShowTweaker(false);
+      setAuditResult(null);
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    setAuditResult(null);
+  }, [pageRevision]);
+
+  useEffect(() => {
     setTweaks({});
     const el = selectedElement;
     if (el instanceof HTMLElement) {
@@ -129,9 +165,9 @@ export function InspectorHUD() {
       }
       editableTextNodesRef.current = nodes;
       originalInlineRef.current = {
-        fontSize: el.style.fontSize,
-        padding: el.style.padding,
-        color: el.style.color,
+        fontSize: snapshotInlineStyle(el, 'font-size'),
+        padding: snapshotInlineStyle(el, 'padding'),
+        color: snapshotInlineStyle(el, 'color'),
       };
       const originalInline = originalInlineRef.current;
       setLiveTexts(nodes.map((item) => item.original));
@@ -146,9 +182,9 @@ export function InspectorHUD() {
           }
         }
         if (el.isConnected) {
-          el.style.fontSize = originalInline.fontSize;
-          el.style.padding = originalInline.padding;
-          el.style.color = originalInline.color;
+          restoreInlineStyle(el, 'font-size', originalInline.fontSize);
+          restoreInlineStyle(el, 'padding', originalInline.padding);
+          restoreInlineStyle(el, 'color', originalInline.color);
         }
         if (editableTextNodesRef.current === nodes) {
           editableTextNodesRef.current = [];
@@ -156,7 +192,11 @@ export function InspectorHUD() {
       };
     } else {
       editableTextNodesRef.current = [];
-      originalInlineRef.current = { fontSize: '', padding: '', color: '' };
+      originalInlineRef.current = {
+        fontSize: { value: '', priority: '' },
+        padding: { value: '', priority: '' },
+        color: { value: '', priority: '' },
+      };
       setLiveTexts([]);
     }
   }, [selectedElement]);
@@ -205,7 +245,7 @@ export function InspectorHUD() {
         style={{
           transform: `translate3d(${hudPosition.x}px, ${hudPosition.y}px, 0)`,
         }}
-        className="pointer-events-auto fixed left-0 top-0 z-[2147483647] flex cursor-grab select-none items-center gap-2 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1.5 font-sans text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md transition-colors hover:border-indigo-400/60 hover:text-white active:cursor-grabbing"
+        className="pointer-events-auto fixed left-0 top-0 z-[2147483647] flex cursor-grab touch-none select-none items-center gap-2 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1.5 font-sans text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md transition-colors hover:border-indigo-400/60 hover:text-white active:cursor-grabbing"
         title="Drag to move · Click to show Inspector HUD"
       >
         <span className="grid grid-cols-2 gap-0.5 text-zinc-500" aria-hidden="true">
@@ -308,7 +348,7 @@ export function InspectorHUD() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="flex cursor-grab items-center justify-between border-b border-zinc-800 px-3 py-2 active:cursor-grabbing"
+        className="flex cursor-grab touch-none items-center justify-between border-b border-zinc-800 px-3 py-2 active:cursor-grabbing"
       >
         <div className="flex items-center gap-2 font-medium text-zinc-200">
           <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
@@ -504,9 +544,7 @@ export function InspectorHUD() {
                       key={ann.id}
                       onClick={() => {
                         setActiveAnnotationId(ann.id);
-                        const el =
-                          ann.elementRef?.deref() ??
-                          (ann.fallbackSelector ? safeQuerySelector(ann.fallbackSelector) : null);
+                        const el = resolveAnnotationElement(ann);
                         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}
                       className={`cursor-pointer rounded-xl border p-2.5 transition ${
@@ -736,9 +774,9 @@ export function InspectorHUD() {
                       SVG Assets ({auditResult.svgs.length})
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      {auditResult.svgs.map((svg) => (
+                      {auditResult.svgs.map((svg, svgIndex) => (
                         <button
-                          key={svg.id}
+                          key={`${svg.id}-${svgIndex}`}
                           type="button"
                           onClick={() => {
                             const blob = new Blob([svg.markup], { type: 'image/svg+xml' });
@@ -804,6 +842,12 @@ export function InspectorHUD() {
                   <span className="font-mono text-zinc-200">{context.layoutStyles.flexDirection}</span>
                 </div>
               )}
+              {context.layoutStyles.flexWrap && (
+                <div>
+                  <span className="text-zinc-500">wrap:</span>{' '}
+                  <span className="font-mono text-zinc-200">{context.layoutStyles.flexWrap}</span>
+                </div>
+              )}
               {context.layoutStyles.gap && context.layoutStyles.gap !== 'normal' && (
                 <div>
                   <span className="text-zinc-500">gap:</span>{' '}
@@ -822,6 +866,26 @@ export function InspectorHUD() {
                 <span className="text-zinc-500">radius:</span>{' '}
                 <span className="font-mono text-zinc-200">{context.layoutStyles.borderRadius}</span>
               </div>
+              {context.layoutStyles.gridTemplateColumns && (
+                <div className="col-span-2 truncate">
+                  <span className="text-zinc-500">grid-template-columns:</span>{' '}
+                  <span className="font-mono text-zinc-200">
+                    {context.layoutStyles.gridTemplateColumns}
+                  </span>
+                </div>
+              )}
+              {context.layoutStyles.boxShadow !== 'none' && (
+                <div className="col-span-2 truncate">
+                  <span className="text-zinc-500">box-shadow:</span>{' '}
+                  <span className="font-mono text-zinc-200">{context.layoutStyles.boxShadow}</span>
+                </div>
+              )}
+              {context.layoutStyles.opacity !== '1' && (
+                <div>
+                  <span className="text-zinc-500">opacity:</span>{' '}
+                  <span className="font-mono text-zinc-200">{context.layoutStyles.opacity}</span>
+                </div>
+              )}
               {context.layoutStyles.transition && (
                 <div className="col-span-2 truncate">
                   <span className="text-zinc-500">transition:</span>{' '}
@@ -1080,9 +1144,21 @@ export function InspectorHUD() {
                     <button
                       type="button"
                       onClick={() => {
-                        selectedElement.style.fontSize = originalInlineRef.current.fontSize;
-                        selectedElement.style.padding = originalInlineRef.current.padding;
-                        selectedElement.style.color = originalInlineRef.current.color;
+                        restoreInlineStyle(
+                          selectedElement,
+                          'font-size',
+                          originalInlineRef.current.fontSize
+                        );
+                        restoreInlineStyle(
+                          selectedElement,
+                          'padding',
+                          originalInlineRef.current.padding
+                        );
+                        restoreInlineStyle(
+                          selectedElement,
+                          'color',
+                          originalInlineRef.current.color
+                        );
                         setTweaks({});
                         editableTextNodesRef.current.forEach((item) => {
                           if (item.node.isConnected) item.node.textContent = item.original;
@@ -1138,7 +1214,11 @@ export function InspectorHUD() {
                     <div className="flex items-center gap-1">
                       <input
                         type="color"
-                        value={tweaks.color?.startsWith('#') && tweaks.color.length === 7 ? tweaks.color : '#ffffff'}
+                        value={
+                          toColorInputHex(tweaks.color) ??
+                          toColorInputHex(context.color) ??
+                          '#ffffff'
+                        }
                         onChange={(e) => {
                           const val = e.target.value;
                           setTweaks((t) => ({ ...t, color: val }));
@@ -1156,6 +1236,7 @@ export function InspectorHUD() {
                             return;
                           }
                           setColorPickerActive(true);
+                          hideExtensionHost();
                           try {
                             const result = await new EyeDropperCtor().open();
                             setTweaks((t) => ({ ...t, color: result.sRGBHex }));
@@ -1163,6 +1244,7 @@ export function InspectorHUD() {
                           } catch {
                             // User cancelled eyedropper
                           } finally {
+                            restoreExtensionHost();
                             setColorPickerActive(false);
                           }
                         }}
@@ -1285,12 +1367,14 @@ export function InspectorHUD() {
                   label="CSS"
                   text={[
                     `font-family: ${context.fontFamily};`,
-                    `font-size: ${context.fontSize};`,
+                    `font-size: ${tweaks.fontSize || context.fontSize};`,
                     `font-weight: ${context.fontWeight};`,
                     `line-height: ${context.lineHeight};`,
-                    `color: ${context.color};`,
+                    `color: ${tweaks.color || context.color};`,
                     `background-color: ${context.backgroundColor};`,
-                    `padding: ${context.padding.top}px ${context.padding.right}px ${context.padding.bottom}px ${context.padding.left}px;`,
+                    tweaks.padding
+                      ? `padding: ${tweaks.padding};`
+                      : `padding: ${context.padding.top}px ${context.padding.right}px ${context.padding.bottom}px ${context.padding.left}px;`,
                     `margin: ${context.margin.top}px ${context.margin.right}px ${context.margin.bottom}px ${context.margin.left}px;`,
                     `border-radius: ${context.layoutStyles.borderRadius};`,
                   ].join('\n')}
@@ -1325,12 +1409,14 @@ export function InspectorHUD() {
           if (!resizeStart.current) return;
           const delta = e.clientX - resizeStart.current.x;
           const maxW = Math.min(720, window.innerWidth - 24);
-          setHudWidth(Math.min(maxW, Math.max(340, resizeStart.current.width + delta)));
+          const nextW = Math.min(maxW, Math.max(340, resizeStart.current.width + delta));
+          setHudWidth(nextW);
+          setHudPosition(clampToViewport(hudPosition.x, hudPosition.y, nextW, HUD_HEIGHT));
         }}
         onPointerUp={handleResizePointerUp}
         onPointerCancel={handleResizePointerUp}
         title="Drag to resize width"
-        className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-ew-resize opacity-40 hover:opacity-90"
+        className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-ew-resize touch-none opacity-40 hover:opacity-90"
         style={{
           background: 'linear-gradient(135deg, transparent 50%, rgba(161,161,170,0.6) 50%)',
         }}

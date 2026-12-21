@@ -135,7 +135,7 @@ const CAPABILITIES = [
     title: 'Zero telemetry',
     tag: 'Local first',
     description:
-      'Uses only activeTab, storage, and downloads permissions. No accounts, no analytics, no cloud sync, no external API calls. Everything stays on your machine.',
+      'Uses only activeTab, storage, unlimitedStorage, and downloads permissions. No accounts, no analytics, no cloud sync, no external API calls. Everything stays on your machine.',
     meta: ['Manifest V3', 'No network calls'],
   },
 ];

@@ -43,20 +43,24 @@ export function AnnotationPopover() {
   const [isSaving, setIsSaving] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const draftKey = pendingAnnotation
+    ? pendingAnnotation.draftId ?? pendingAnnotation.element
+    : null;
+
   useEffect(() => {
-    if (pendingAnnotation) {
-      setComment('');
-      setIntent('fix');
-      setPriority('major');
-      setScreenshotDataUrl(undefined);
-      setTimeout(() => {
-        if (textareaRef.current) {
-          textareaRef.current.style.height = 'auto';
-          textareaRef.current.focus();
-        }
-      }, 0);
-    }
-  }, [pendingAnnotation]);
+    if (!draftKey) return;
+    setComment('');
+    setIntent('fix');
+    setPriority('major');
+    setScreenshotDataUrl(undefined);
+    const timer = setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.focus();
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [draftKey]);
 
   useEffect(() => {
     if (pendingSnapDataUrl) {
@@ -172,8 +176,10 @@ export function AnnotationPopover() {
             e.stopPropagation();
             setPendingAnnotation(null);
           } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void handleSave();
+            if (comment.trim()) {
+              e.preventDefault();
+              void handleSave();
+            }
           }
         }}
         placeholder="Describe the change… (Enter to save)"

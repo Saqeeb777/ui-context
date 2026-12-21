@@ -4,6 +4,7 @@ import type { A11yAudit } from '@/core/analyzers/a11y';
 import type { LayoutStyles } from '@/core/analyzers/styles-inspector';
 import type { AssetInfo } from '@/core/analyzers/asset-inspector';
 import { safeQuerySelector } from '@/utils/dom';
+import { sanitizeFilePath, sanitizeLineNumber } from '@/utils/metadata';
 
 export interface BoxSpacing {
   top: number;
@@ -70,6 +71,7 @@ export interface Annotation {
 }
 
 export interface PendingAnnotation {
+  draftId?: string;
   element: Element;
   rect: AnnotationRect;
   context: ElementContext;
@@ -100,19 +102,23 @@ interface InspectorState {
   toast: { text: string; color?: string } | null;
   pendingSnapDataUrl: string | null;
   reselectAnnotationId: string | null;
+  pageRevision: number;
   toggleActive: () => void;
   toggleGrid: () => void;
   setIdeProtocol: (protocol: IdeProtocol) => void;
   setActive: (active: boolean) => void;
   setLocked: (locked: boolean) => void;
   setHovered: (rect: DOMRect | null, context: ElementContext | null, el?: Element | null) => void;
-  mergeComponentMetadata: (meta: {
-    framework?: 'react' | 'vue' | 'dom';
-    componentName?: string;
-    filePath?: string;
-    lineNumber?: number;
-    props?: Record<string, string>;
-  }) => void;
+  mergeComponentMetadata: (
+    meta: {
+      framework?: 'react' | 'vue' | 'dom';
+      componentName?: string;
+      filePath?: string;
+      lineNumber?: number;
+      props?: Record<string, string>;
+    },
+    target?: Element
+  ) => void;
   setHudPosition: (pos: HudPosition) => void;
   setMode: (mode: InspectorMode) => void;
   setActiveAnnotationId: (id: string | null) => void;
@@ -141,6 +147,7 @@ interface InspectorState {
   updateAnnotation: (id: string, updates: Partial<Pick<Annotation, 'comment' | 'intent' | 'rect'>>) => void;
   removeAnnotation: (id: string) => void;
   clearAnnotations: () => void;
+  flushPendingWrites: () => void;
   loadAnnotationsForPage: () => Promise<void>;
   switchPage: () => Promise<void>;
   reset: () => void;
@@ -150,8 +157,15 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingWrite: (() => void) | null = null;
 let persistFailed = false;
-let annotationsMutated = 0;
+let mutationSeq = 0;
+let clearedAtSeq = -1;
+const deletedAtSeq = new Map<string, number>();
 let loadGeneration = 0;
+let activeLoads = 0;
+// Latest local snapshot per page key for mutations made while a load is in
+// flight. Keeping the key captured at mutation time prevents SPA navigation
+// from redirecting or losing the write.
+const deferredWrites = new Map<string, Annotation[]>();
 
 function getStorageKey(): string {
   try {
@@ -188,28 +202,42 @@ function notifyPersistError(): void {
   }
 }
 
-function persistAnnotations(annotations: Annotation[], immediate = true): void {
-  // Capture the page key now so a debounced write always lands on the page
-  // the edit was made on, even if the URL changes before the timer fires.
-  const key = getStorageKey();
-  const snapshot = stripTransient(annotations);
-  const write = () => {
-    try {
-      if (!chrome?.storage?.local?.set) return;
-      const result = chrome.storage.local.set({ [key]: snapshot }) as unknown as
-        | Promise<void>
-        | undefined;
-      if (result && typeof result.catch === 'function') {
-        result
-          .then(() => {
-            persistFailed = false;
-          })
-          .catch(() => notifyPersistError());
-      }
-    } catch {
-      notifyPersistError();
+function writeSnapshot(snapshot: Omit<Annotation, 'elementRef'>[], key: string): void {
+  try {
+    if (!chrome?.storage?.local?.set) return;
+    const result = chrome.storage.local.set({ [key]: snapshot }) as unknown as
+      | Promise<void>
+      | undefined;
+    if (result && typeof result.catch === 'function') {
+      result
+        .then(() => {
+          persistFailed = false;
+        })
+        .catch(() => notifyPersistError());
     }
-  };
+  } catch {
+    notifyPersistError();
+  }
+}
+
+function persistAnnotations(annotations: Annotation[], immediate = true): void {
+  // Capture the page key now so a deferred write always lands on the page
+  // the edit was made on, even if the URL changes before it is flushed.
+  const key = getStorageKey();
+  // While a load is in flight, defer writes until it finishes so we never
+  // overwrite stored notes with a partial in-memory snapshot. The load's
+  // finally block persists every deferred page snapshot.
+  if (activeLoads > 0) {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    pendingWrite = null;
+    deferredWrites.set(key, annotations);
+    return;
+  }
+  const snapshot = stripTransient(annotations);
+  const write = () => writeSnapshot(snapshot, key);
 
   if (immediate) {
     flushPendingWrite();
@@ -255,7 +283,7 @@ function spacing(value: unknown): BoxSpacing {
 
 function normalizeContext(raw: unknown): ElementContext | null {
   if (!isRecord(raw)) return null;
-  const tag = typeof raw.tag === 'string' && raw.tag ? raw.tag : 'div';
+  const tag = cleanStoredString(raw.tag, 40) ?? 'div';
   const layoutRaw = isRecord(raw.layoutStyles) ? raw.layoutStyles : {};
   const a11yRaw = isRecord(raw.a11y) ? raw.a11y : {};
   const borderRaw = isRecord(layoutRaw.border) ? layoutRaw.border : {};
@@ -275,6 +303,7 @@ function normalizeContext(raw: unknown): ElementContext | null {
     },
   };
   if (typeof layoutRaw.flexDirection === 'string') layoutStyles.flexDirection = layoutRaw.flexDirection;
+  if (typeof layoutRaw.flexWrap === 'string') layoutStyles.flexWrap = layoutRaw.flexWrap;
   if (typeof layoutRaw.justifyContent === 'string') layoutStyles.justifyContent = layoutRaw.justifyContent;
   if (typeof layoutRaw.alignItems === 'string') layoutStyles.alignItems = layoutRaw.alignItems;
   if (typeof layoutRaw.gap === 'string') layoutStyles.gap = layoutRaw.gap;
@@ -289,63 +318,70 @@ function normalizeContext(raw: unknown): ElementContext | null {
         : null,
     wcagAA: typeof a11yRaw.wcagAA === 'boolean' ? a11yRaw.wcagAA : null,
     wcagAAA: typeof a11yRaw.wcagAAA === 'boolean' ? a11yRaw.wcagAAA : null,
-    role: typeof a11yRaw.role === 'string' ? a11yRaw.role : null,
-    issues: Array.isArray(a11yRaw.issues) ? a11yRaw.issues.filter((x): x is string => typeof x === 'string') : [],
+    role: cleanStoredString(a11yRaw.role, 64) ?? null,
+    issues: Array.isArray(a11yRaw.issues)
+      ? a11yRaw.issues
+          .filter((x): x is string => typeof x === 'string')
+          .slice(0, 20)
+          .map((x) => x.slice(0, 240))
+      : [],
   };
 
   const classes = Array.isArray(raw.classes)
-    ? raw.classes.filter((c): c is string => typeof c === 'string')
+    ? raw.classes.filter((c): c is string => typeof c === 'string').slice(0, 128)
     : [];
   const breadcrumb = Array.isArray(raw.breadcrumb)
-    ? raw.breadcrumb.filter((c): c is string => typeof c === 'string')
+    ? raw.breadcrumb.filter((c): c is string => typeof c === 'string').slice(0, 64)
     : [];
   const warnings: LayoutWarning[] = Array.isArray(raw.layoutWarnings)
     ? raw.layoutWarnings
         .filter(isRecord)
+        .slice(0, 20)
         .map((w) => ({
-          id: typeof w.id === 'string' ? w.id : 'warning',
-          title: typeof w.title === 'string' ? w.title : 'Warning',
-          detail: typeof w.detail === 'string' ? w.detail : '',
+          id: cleanStoredString(w.id, 64) ?? 'warning',
+          title: cleanStoredString(w.title, 160) ?? 'Warning',
+          detail: cleanStoredString(w.detail, 500) ?? '',
         }))
     : [];
 
   const normalizedProps = normalizeProps(raw.props);
   const normalizedAsset = normalizeAssetInfo(raw.assetInfo);
+  const componentName = cleanStoredString(raw.componentName, 120);
+  const filePath = sanitizeFilePath(raw.filePath);
+  const lineNumber = filePath ? sanitizeLineNumber(raw.lineNumber) : undefined;
 
   return {
     tag,
-    id: typeof raw.id === 'string' ? raw.id : null,
+    id: cleanStoredString(raw.id, 160) ?? null,
     classes,
     width: num(raw.width),
     height: num(raw.height),
-    fontFamily: typeof raw.fontFamily === 'string' ? raw.fontFamily : 'system-ui',
-    fontSize: typeof raw.fontSize === 'string' ? raw.fontSize : '16px',
-    fontWeight: typeof raw.fontWeight === 'string' ? raw.fontWeight : '400',
-    lineHeight: typeof raw.lineHeight === 'string' ? raw.lineHeight : 'normal',
-    color: typeof raw.color === 'string' ? raw.color : '#000000',
-    backgroundColor: typeof raw.backgroundColor === 'string' ? raw.backgroundColor : 'transparent',
+    fontFamily: cleanStoredString(raw.fontFamily, 160) ?? 'system-ui',
+    fontSize: cleanStoredString(raw.fontSize, 40) ?? '16px',
+    fontWeight: cleanStoredString(raw.fontWeight, 40) ?? '400',
+    lineHeight: cleanStoredString(raw.lineHeight, 40) ?? 'normal',
+    color: cleanStoredString(raw.color, 80) ?? '#000000',
+    backgroundColor: cleanStoredString(raw.backgroundColor, 80) ?? 'transparent',
     margin: spacing(raw.margin),
     padding: spacing(raw.padding),
-    selector: typeof raw.selector === 'string' ? raw.selector : tag,
+    selector: cleanSelectorString(raw.selector) ?? tag,
     breadcrumb,
     layoutWarnings: warnings,
     a11y,
     layoutStyles,
     ...(normalizedAsset ? { assetInfo: normalizedAsset } : {}),
     ...(normalizedProps ? { props: normalizedProps } : {}),
-    ...(typeof raw.textSnippet === 'string' ? { textSnippet: raw.textSnippet } : {}),
-    ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
-    ...(typeof raw.nearbyText === 'string' ? { nearbyText: raw.nearbyText } : {}),
-    ...(typeof raw.componentName === 'string' ? { componentName: raw.componentName } : {}),
-    ...(typeof raw.filePath === 'string' ? { filePath: raw.filePath } : {}),
-    ...(typeof raw.lineNumber === 'number' && Number.isFinite(raw.lineNumber)
-      ? { lineNumber: raw.lineNumber }
-      : {}),
+    ...(typeof raw.textSnippet === 'string' ? { textSnippet: raw.textSnippet.slice(0, 500) } : {}),
+    ...(typeof raw.section === 'string' ? { section: raw.section.slice(0, 500) } : {}),
+    ...(typeof raw.nearbyText === 'string' ? { nearbyText: raw.nearbyText.slice(0, 500) } : {}),
+    ...(componentName ? { componentName } : {}),
+    ...(filePath ? { filePath } : {}),
+    ...(lineNumber !== undefined ? { lineNumber } : {}),
     ...(raw.framework === 'react' || raw.framework === 'vue' || raw.framework === 'dom'
       ? { framework: raw.framework }
       : {}),
     ...(Array.isArray(raw.cssTokens)
-      ? { cssTokens: raw.cssTokens.filter((x): x is string => typeof x === 'string') }
+      ? { cssTokens: raw.cssTokens.filter((x): x is string => typeof x === 'string').slice(0, 32) }
       : {}),
   };
 }
@@ -358,6 +394,17 @@ function cleanStoredString(value: unknown, maxLength = 160): string | undefined 
     .trim();
   if (!cleaned) return undefined;
   return cleaned.slice(0, maxLength);
+}
+
+function cleanSelectorString(value: unknown, maxLength = 2000): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  // Preserve internal whitespace: selectors like [aria-label="Hello  World"]
+  // are sensitive to consecutive spaces.
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+  return cleaned || undefined;
 }
 
 function normalizeProps(raw: unknown): Record<string, string> | undefined {
@@ -399,7 +446,7 @@ function hydrateAnnotation(raw: unknown, idx: number): Annotation | null {
   const id = typeof raw.id === 'string' ? raw.id : null;
   const context = normalizeContext(raw.context);
   if (!id || !context) return null;
-  const fallbackSelector = typeof raw.fallbackSelector === 'string' ? raw.fallbackSelector : '';
+  const fallbackSelector = cleanSelectorString(raw.fallbackSelector) ?? '';
   const rectRaw = isRecord(raw.rect) ? raw.rect : {};
   const rect: AnnotationRect = {
     top: num(rectRaw.top),
@@ -419,13 +466,14 @@ function hydrateAnnotation(raw: unknown, idx: number): Annotation | null {
     index: idx + 1,
     intent,
     ...(priority ? { priority } : {}),
-    comment: typeof raw.comment === 'string' ? raw.comment : '',
+    comment: typeof raw.comment === 'string' ? raw.comment.slice(0, 10_000) : '',
     elementRef: el && typeof WeakRef !== 'undefined' ? new WeakRef(el) : null,
     fallbackSelector,
     rect,
     context,
     ...(typeof raw.screenshotDataUrl === 'string' &&
-    /^data:image\/(png|jpeg|webp);base64,/.test(raw.screenshotDataUrl)
+    /^data:image\/(png|jpeg|webp);base64,/.test(raw.screenshotDataUrl) &&
+    raw.screenshotDataUrl.length <= 20_000_000
       ? { screenshotDataUrl: raw.screenshotDataUrl }
       : {}),
     createdAt: num(raw.createdAt, Date.now()),
@@ -451,6 +499,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
   toast: null,
   pendingSnapDataUrl: null,
   reselectAnnotationId: null,
+  pageRevision: 0,
   toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
   setColorPickerActive: (isColorPickerActive) => set({ isColorPickerActive }),
   setSelectPaused: (isSelectPaused) => set({ isSelectPaused }),
@@ -487,6 +536,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
       reselectAnnotationId: null,
       isSnappingMode: false,
       isColorPickerActive: false,
+      isSelectPaused: false,
       pendingSnapDataUrl: null,
       mode: 'inspect',
     })),
@@ -502,24 +552,47 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
       reselectAnnotationId: null,
       isSnappingMode: false,
       isColorPickerActive: false,
+      isSelectPaused: false,
       pendingSnapDataUrl: null,
       mode: 'inspect',
     }),
   setLocked: (isLocked) => set({ isLocked }),
   setHovered: (hoveredRect, context, el = null) =>
     set({ hoveredRect, context, selectedElement: el }),
-  mergeComponentMetadata: (meta) =>
+  mergeComponentMetadata: (meta, target) =>
     set((state) => {
-      const pendingAnnotation =
-        state.pendingAnnotation &&
-        state.pendingAnnotation.element === state.selectedElement
-          ? {
-              ...state.pendingAnnotation,
-              context: { ...state.pendingAnnotation.context, ...meta },
-            }
-          : state.pendingAnnotation;
-      const context = state.context ? { ...state.context, ...meta } : state.context;
-      return { context, pendingAnnotation };
+      const pendingMatches = target
+        ? state.pendingAnnotation?.element === target
+        : state.pendingAnnotation?.element === state.selectedElement;
+      const pendingAnnotation = state.pendingAnnotation && pendingMatches
+        ? {
+            ...state.pendingAnnotation,
+            context: { ...state.pendingAnnotation.context, ...meta },
+          }
+        : state.pendingAnnotation;
+      const contextMatches = !target || state.selectedElement === target;
+      const context =
+        state.context && contextMatches ? { ...state.context, ...meta } : state.context;
+      let annotations = state.annotations;
+      const annotationTarget = target ?? state.selectedElement;
+      if (state.activeAnnotationId && annotationTarget) {
+        let changed = false;
+        const next = annotations.map((ann) => {
+          if (ann.id !== state.activeAnnotationId) return ann;
+          if (ann.elementRef?.deref() !== annotationTarget) return ann;
+          changed = true;
+          return { ...ann, context: { ...ann.context, ...meta } };
+        });
+        if (changed) {
+          annotations = next;
+          persistAnnotations(next, false);
+        }
+      }
+      return {
+        context,
+        pendingAnnotation,
+        ...(annotations !== state.annotations ? { annotations } : {}),
+      };
     }),
   setHudPosition: (hudPosition) => set({ hudPosition }),
   setMode: (mode) => set({ mode, pendingAnnotation: null }),
@@ -546,7 +619,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
       createdAt: Date.now(),
     };
     set((state) => {
-      annotationsMutated++;
+      mutationSeq++;
       const next = reindexAnnotations([...state.annotations, newAnnotation]);
       persistAnnotations(next, true);
       return {
@@ -559,7 +632,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
   },
   rebindAnnotation: (id, element, rect, context) =>
     set((state) => {
-      annotationsMutated++;
+      mutationSeq++;
       const next = state.annotations.map((ann) =>
         ann.id === id
           ? {
@@ -586,56 +659,113 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
     }),
   removeAnnotation: (id) =>
     set((state) => {
-      annotationsMutated++;
+      mutationSeq++;
+      if (activeLoads > 0) deletedAtSeq.set(id, mutationSeq);
       const next = reindexAnnotations(state.annotations.filter((ann) => ann.id !== id));
       persistAnnotations(next, true);
       return {
         annotations: next,
         activeAnnotationId: state.activeAnnotationId === id ? null : state.activeAnnotationId,
+        reselectAnnotationId: state.reselectAnnotationId === id ? null : state.reselectAnnotationId,
       };
     }),
   clearAnnotations: () => {
-    annotationsMutated++;
+    mutationSeq++;
+    clearedAtSeq = mutationSeq;
+    deletedAtSeq.clear();
     persistAnnotations([], true);
-    set({ annotations: [], activeAnnotationId: null, pendingAnnotation: null });
-  },
-  loadAnnotationsForPage: async () => {
-    const generation = ++loadGeneration;
-    const mutatedAtStart = annotationsMutated;
-    try {
-      const key = getStorageKey();
-      const result = await chrome.storage?.local?.get(key);
-      if (generation !== loadGeneration) return;
-      const saved = result?.[key];
-      if (!Array.isArray(saved)) return;
-      const hydrated = saved
-        .map((item, idx) => hydrateAnnotation(item, idx))
-        .filter((a): a is Annotation => a !== null);
-      if (hydrated.length === 0) return;
-
-      // Preserve annotations added while storage was loading, but don't
-      // resurrect notes the user explicitly cleared during the load.
-      const existing = get().annotations;
-      if (existing.length === 0 && annotationsMutated !== mutatedAtStart) return;
-      const existingIds = new Set(existing.map((a) => a.id));
-      const merged = reindexAnnotations([
-        ...hydrated.filter((a) => !existingIds.has(a.id)),
-        ...existing,
-      ]);
-      set({ annotations: merged });
-    } catch {
-      // Ignore outside extension context / corrupt storage
-    }
-  },
-  switchPage: async () => {
-    // Persist any debounced edit to the page being left, then swap annotation state.
-    flushPendingWrite();
     set({
       annotations: [],
       activeAnnotationId: null,
       pendingAnnotation: null,
       reselectAnnotationId: null,
     });
+  },
+  flushPendingWrites: () => {
+    flushPendingWrite();
+  },
+  loadAnnotationsForPage: async () => {
+    const generation = ++loadGeneration;
+    const startSeq = mutationSeq;
+    activeLoads++;
+    try {
+      const key = getStorageKey();
+      const result = await chrome.storage?.local?.get(key);
+      if (generation !== loadGeneration) return;
+
+      const existing = get().annotations;
+      // User cleared everything while loading: keep local state (including any
+      // notes added after the clear) and let the finally block persist it.
+      if (clearedAtSeq > startSeq) return;
+
+      const saved = result?.[key];
+      if (!Array.isArray(saved)) return;
+      const deletedDuringLoad = new Set<string>();
+      for (const [id, seq] of deletedAtSeq) {
+        if (seq > startSeq) deletedDuringLoad.add(id);
+      }
+      const hydrated = saved
+        .map((item, idx) => hydrateAnnotation(item, idx))
+        .filter((a): a is Annotation => a !== null && !deletedDuringLoad.has(a.id));
+
+      // Include any local edits for this page made while the load was in
+      // flight (e.g. after navigating away and back before a deferred write).
+      const localById = new Map<string, Annotation>();
+      for (const ann of deferredWrites.get(key) ?? []) {
+        if (!deletedDuringLoad.has(ann.id)) localById.set(ann.id, ann);
+      }
+      for (const ann of existing) localById.set(ann.id, ann);
+      const local = Array.from(localById.values());
+
+      if (hydrated.length === 0 && local.length === 0) return;
+      const localIds = new Set(local.map((a) => a.id));
+      const merged = reindexAnnotations([
+        ...hydrated.filter((a) => !localIds.has(a.id)),
+        ...local,
+      ]);
+      set({ annotations: merged });
+    } catch {
+      // Ignore outside extension context / corrupt storage
+    } finally {
+      activeLoads = Math.max(0, activeLoads - 1);
+      if (activeLoads === 0) {
+        deletedAtSeq.clear();
+        clearedAtSeq = -1;
+        if (deferredWrites.size > 0) {
+          const currentKey = getStorageKey();
+          const currentAnnotations = get().annotations;
+          for (const [key, snapshot] of deferredWrites) {
+            // The current page's state already contains the merged result of
+            // this load; other pages keep the snapshot captured at mutation time.
+            writeSnapshot(
+              stripTransient(key === currentKey ? currentAnnotations : snapshot),
+              key
+            );
+          }
+          deferredWrites.clear();
+        }
+      }
+    }
+  },
+  switchPage: async () => {
+    // Persist any debounced edit to the page being left, then swap annotation state.
+    flushPendingWrite();
+    set((state) => ({
+      annotations: [],
+      activeAnnotationId: null,
+      pendingAnnotation: null,
+      reselectAnnotationId: null,
+      isLocked: false,
+      hoveredRect: null,
+      selectedElement: null,
+      context: null,
+      isSnappingMode: false,
+      isColorPickerActive: false,
+      isSelectPaused: false,
+      pendingSnapDataUrl: null,
+      mode: 'inspect',
+      pageRevision: state.pageRevision + 1,
+    }));
     await get().loadAnnotationsForPage();
   },
   reset: () =>
@@ -650,6 +780,7 @@ export const useInspectorStore = create<InspectorState>((set, get) => ({
       reselectAnnotationId: null,
       isSnappingMode: false,
       isColorPickerActive: false,
+      isSelectPaused: false,
       pendingSnapDataUrl: null,
       mode: 'inspect',
     }),

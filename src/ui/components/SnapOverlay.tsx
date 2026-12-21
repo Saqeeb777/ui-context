@@ -16,6 +16,7 @@ export function SnapOverlay() {
   const showToast = useInspectorStore((s) => s.showToast);
   const [drag, setDrag] = useState<DragBox | null>(null);
   const dragRef = useRef<DragBox | null>(null);
+  const captureRunRef = useRef(0);
 
   const updateDrag = (next: DragBox | null) => {
     dragRef.current = next;
@@ -24,6 +25,9 @@ export function SnapOverlay() {
 
   useEffect(() => {
     if (!isSnappingMode) {
+      // Invalidate any in-flight capture when snapping is turned off
+      // externally (e.g. closing the inspector or toggling active).
+      captureRunRef.current++;
       updateDrag(null);
       return;
     }
@@ -31,6 +35,7 @@ export function SnapOverlay() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
+        captureRunRef.current++;
         updateDrag(null);
         setSnappingMode(false);
       }
@@ -64,8 +69,10 @@ export function SnapOverlay() {
     if (!finalRect || finalRect.width < 8 || finalRect.height < 8) {
       return;
     }
+    const runId = ++captureRunRef.current;
     try {
       const dataUrl = await captureElementDataUrl(finalRect);
+      if (captureRunRef.current !== runId) return;
       if (dataUrl) {
         setPendingSnapDataUrl(dataUrl);
         try {
@@ -76,24 +83,33 @@ export function SnapOverlay() {
           const res = await fetch(dataUrl);
           const blob = await res.blob();
           await navigator.clipboard.write([new ClipboardItemCtor({ 'image/png': blob })]);
+          if (captureRunRef.current !== runId) return;
           showToast('Screenshot Copied ✓');
         } catch {
-          showToast('Screenshot Captured ✓ (use Copy in Review)');
+          if (captureRunRef.current === runId) {
+            showToast('Screenshot Captured ✓ (use Copy in Review)');
+          }
         }
       } else {
-        showToast('Screenshot Failed', '#f43f5e');
+        if (captureRunRef.current === runId) {
+          showToast('Screenshot Failed', '#f43f5e');
+        }
       }
     } catch {
-      showToast('Screenshot Failed', '#f43f5e');
+      if (captureRunRef.current === runId) {
+        showToast('Screenshot Failed', '#f43f5e');
+      }
     } finally {
-      setSnappingMode(false);
+      if (captureRunRef.current === runId) {
+        setSnappingMode(false);
+      }
     }
   };
 
   return (
     <div
       data-ui-context-hud="true"
-      className="fixed inset-0 z-[2147483647] cursor-crosshair bg-black/15"
+      className="fixed inset-0 z-[2147483647] cursor-crosshair touch-none bg-black/15"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();

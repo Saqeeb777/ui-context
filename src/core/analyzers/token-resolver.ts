@@ -19,7 +19,17 @@ function canonicalColor(value: string): string | null {
     if (!colorProbe) return null;
     colorProbe.fillStyle = '#010203';
     colorProbe.fillStyle = value;
-    return normalizeTokenValue(String(colorProbe.fillStyle));
+    let resolved = String(colorProbe.fillStyle);
+    if (resolved.toLowerCase() === '#010203') {
+      // Re-probe with another sentinel to distinguish an invalid value from a
+      // real color that canonicalizes to #010203.
+      colorProbe.fillStyle = '#040506';
+      colorProbe.fillStyle = value;
+      const second = String(colorProbe.fillStyle);
+      if (second.toLowerCase() === '#040506') return null;
+      resolved = second;
+    }
+    return normalizeTokenValue(resolved);
   } catch {
     return null;
   }
@@ -40,6 +50,16 @@ function normalizeTokenValue(value: string): string {
   return trimmed;
 }
 
+const FONT_SIZE_TOKEN_NAME_RE =
+  /(font|text|type|heading|title|body|copy|caption|label|display|leading|line-height|tracking)/i;
+const NON_SIZE_TOKEN_NAME_RE =
+  /(space|spacing|gap|padding|margin|radius|inset|width|height|border|grid|column|row|offset|translate|shadow)/i;
+
+function isFontSizeTokenName(prop: string): boolean {
+  const name = prop.slice(2);
+  return FONT_SIZE_TOKEN_NAME_RE.test(name) && !NON_SIZE_TOKEN_NAME_RE.test(name);
+}
+
 /**
  * Matches an element's resolved color or fontSize against :root CSS custom properties.
  */
@@ -55,16 +75,14 @@ export function resolveCssTokens(colorHex: string, fontSize: string): string[] {
     const raw = rootStyle.getPropertyValue(prop).trim();
     if (!raw) continue;
     const val = normalizeTokenValue(raw);
-    if (val === targetColor || val === targetSize) {
+    if (val === targetColor || canonicalColor(raw) === targetColor) {
       matches.push(`var(${prop})`);
       continue;
     }
-    // Handle equivalent color formats (e.g. --brand: #f00 vs rgb(255, 0, 0)).
-    if (val !== targetSize) {
-      const rawCanonical = canonicalColor(raw);
-      if (rawCanonical && rawCanonical === targetColor) {
-        matches.push(`var(${prop})`);
-      }
+    // Only treat length matches as font-size tokens when the token name looks
+    // font-related, so spacing/sizing tokens (e.g. --space-4: 16px) don't match.
+    if (val === targetSize && isFontSizeTokenName(prop)) {
+      matches.push(`var(${prop})`);
     }
   }
 

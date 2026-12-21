@@ -1,3 +1,5 @@
+import { formatColor } from '@/utils/formatters';
+
 export interface A11yAudit {
   contrastRatio: number | null;
   wcagAA: boolean | null;
@@ -38,7 +40,7 @@ function parseRgbChannel(raw: string): number {
 function parseSrgbFloat(raw: string): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return 0;
-  return clamp(n <= 1 ? n * 255 : n, 0, 255);
+  return clamp(n <= 1 ? n * 255 : 255, 0, 255);
 }
 
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
@@ -61,8 +63,18 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 }
 
 function parseCssColor(cssColor: string): ParsedColor | null {
+  const direct = parseCssColorDirect(cssColor);
+  if (direct) return direct;
+  // Canonicalize modern color spaces (oklch, color(display-p3 ...), etc.)
+  // through the browser before giving up.
+  const formatted = formatColor(cssColor);
+  return formatted !== cssColor ? parseCssColorDirect(formatted) : null;
+}
+
+function parseCssColorDirect(cssColor: string): ParsedColor | null {
   const value = cssColor.trim().toLowerCase();
-  if (!value || value === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+  if (!value) return null;
+  if (value === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
 
   if (value.startsWith('#')) {
     const hex = value.slice(1);
@@ -183,17 +195,70 @@ function getEffectiveBackground(el: Element): ParsedColor {
   return effective;
 }
 
-function hasAccessibleButtonName(el: Element): boolean {
-  if (el.textContent?.trim()) return true;
-  if (el.getAttribute('aria-label')?.trim()) return true;
-  if (el.getAttribute('aria-labelledby')?.trim()) return true;
-  if (el.getAttribute('title')?.trim()) return true;
-  const titled = el.querySelector('svg title, img[alt]');
-  if (titled) {
-    if (titled.tagName.toLowerCase() === 'title' && titled.textContent?.trim()) return true;
-    if (titled.getAttribute('alt')?.trim()) return true;
+function isHiddenSubtree(el: Element): boolean {
+  if (el.getAttribute('aria-hidden') === 'true') return true;
+  if (typeof HTMLElement !== 'undefined' && el instanceof HTMLElement) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return true;
   }
   return false;
+}
+
+/**
+ * Returns true when the element contributes visible accessible text from its
+ * own text nodes, aria-label, an image alt, or an SVG title. Hidden subtrees
+ * (aria-hidden, display:none, visibility:hidden) are ignored.
+ */
+function hasAccessibleText(el: Element): boolean {
+  if (el.getAttribute('aria-label')?.trim()) return true;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'img') return Boolean(el.getAttribute('alt')?.trim());
+  if (tag === 'svg') {
+    if (el.getAttribute('aria-label')?.trim()) return true;
+    const title = el.querySelector('title');
+    return Boolean(title?.textContent?.trim());
+  }
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === 3) {
+      if (child.textContent?.trim()) return true;
+    } else if (child.nodeType === 1) {
+      const childEl = child as Element;
+      if (isHiddenSubtree(childEl)) continue;
+      if (hasAccessibleText(childEl)) return true;
+    }
+  }
+  return false;
+}
+
+function hasLabelledByText(el: Element): boolean {
+  const labelledby = el.getAttribute('aria-labelledby');
+  if (!labelledby?.trim()) return false;
+  const doc = el.ownerDocument;
+  return labelledby
+    .split(/\s+/)
+    .some((id) => {
+      const ref = doc.getElementById(id);
+      return Boolean(ref && (hasAccessibleText(ref) || ref.getAttribute('title')?.trim()));
+    });
+}
+
+function hasAccessibleName(el: Element): boolean {
+  if (hasAccessibleText(el)) return true;
+  if (hasLabelledByText(el)) return true;
+  if (el.getAttribute('title')?.trim()) return true;
+  return false;
+}
+
+function hasFormLabel(el: Element): boolean {
+  const control = el as HTMLInputElement;
+  if (control.labels && control.labels.length > 0) {
+    if (Array.from(control.labels).some((label) => hasAccessibleText(label))) return true;
+  }
+  const wrapping = el.closest('label');
+  if (wrapping && hasAccessibleText(wrapping)) return true;
+  if (el.getAttribute('aria-label')?.trim()) return true;
+  if (el.getAttribute('title')?.trim()) return true;
+  return hasLabelledByText(el);
 }
 
 /**
@@ -225,14 +290,26 @@ export function auditA11y(el: Element): A11yAudit {
   }
 
   const issues: string[] = [];
-  if (el.tagName === 'IMG' && !el.hasAttribute('alt')) {
+  const tag = el.tagName;
+  const inputType = tag === 'INPUT' ? (el as HTMLInputElement).type : '';
+  if (tag === 'IMG' && !el.hasAttribute('alt')) {
     issues.push('Missing alt attribute');
   }
-  if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'image' && !el.getAttribute('alt')) {
+  if (tag === 'INPUT' && inputType === 'image' && !el.getAttribute('alt')) {
     issues.push('Image input missing alt attribute');
   }
-  if (el.tagName === 'BUTTON' && !hasAccessibleButtonName(el)) {
+  if (tag === 'BUTTON' && !hasAccessibleName(el)) {
     issues.push('Icon button missing aria-label');
+  }
+  if (tag === 'A' && el.hasAttribute('href') && !hasAccessibleName(el)) {
+    issues.push('Link has no discernible text');
+  }
+  const isFormControl =
+    tag === 'SELECT' ||
+    tag === 'TEXTAREA' ||
+    (tag === 'INPUT' && !['hidden', 'submit', 'button', 'reset', 'image'].includes(inputType));
+  if (isFormControl && !hasFormLabel(el)) {
+    issues.push('Form control missing label');
   }
 
   return {
